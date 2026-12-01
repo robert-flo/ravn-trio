@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+
+# Review command module: auditoría RV ad-hoc de un PR en un workspace efímero de
+# herdr (`rv <proyecto>/<miembro>#<pr>`, un solo panel RV), sin tocar .trio/.
+# El prompt va a un directorio temporal; RV arranca en 2 pasos (agent start sin
+# prompt + agent prompt), se espera en 2 pasos con `herdr agent wait`, se imprime
+# el último veredicto publicado en GitHub y se cierra el workspace.
+# shellcheck disable=SC2034,SC2154 # Globals are shared with runtime/lib/trio_*.sh.
+set -Eeuo pipefail
+
+module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091 # Resolved from the project root.
+source "$module_dir/../helper/set_variable.sh"
+PROJECT_DIR="$TRIO_RUNTIME_DIR"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/presentation.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/trio_project.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/trio_config.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/trio_herdr.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/trio_agy.sh"
+
+show_review_help() {
+  print_section "Review Usage"
+  cat <<'HELP_EOF'
+  Uso: pj-trio review <proyecto> <pr> --repo <miembro> [--kind cursor|agy] [--no-wait] [--keep-workspace]
+
+  Abre un workspace efímero `rv <proyecto>/<miembro>#<pr>` con un solo panel RV
+  que audita el PR (abierto o ya mergeado) y publica APRUEBO <sha> o BLOQUEO en
+  GitHub. No crea ni modifica nada en .trio/ del proyecto.
+
+  Argumentos:
+    <proyecto>          Ruta o nombre del proyecto meta (pj-* / HR-*).
+    <pr>                Número del PR en el repo del miembro.
+
+  Opciones:
+    --repo <miembro>    Repositorio miembro donde vive el PR (obligatorio).
+    --kind <kind>       Plataforma de RV: agy o cursor (default: RV_KIND de la config).
+    --no-wait           Arranca RV y sale sin esperar ni cerrar el workspace.
+    --keep-workspace    Espera e imprime el veredicto, pero deja el workspace abierto.
+    -h, --help          Muestra esta ayuda.
+
+  Entorno:
+    PJ_TRIO_REVIEW_START_MS    Timeout (ms) para ver a RV en working (default: 60000).
+    PJ_TRIO_REVIEW_TIMEOUT_MS  Timeout (ms) de la revisión completa (default: 3600000).
+HELP_EOF
+}
+
+kind_arg=""
+repo_arg=""
+no_wait=0
+keep_workspace=0
+positional=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        print_error "--repo requiere un argumento." >&2
+        exit 1
+      fi
+      repo_arg="$2"
+      shift 2
+      ;;
+    --repo=*)
+      repo_arg="${1#*=}"
+      shift
+      ;;
+    --kind)
+      if [[ $# -lt 2 ]]; then
+        print_error "--kind requiere un argumento (agy o cursor)." >&2
+        exit 1
+      fi
+      kind_arg="$2"
+      shift 2
+      ;;
+    --kind=*)
+      kind_arg="${1#*=}"
+      shift
+      ;;
+    --no-wait)
+      no_wait=1
+      shift
+      ;;
+    --keep-workspace)
+      keep_workspace=1
+      shift
+      ;;
+    -h|--help)
+      show_review_help
+      exit 0
+      ;;
+    -*)
+      print_error "opción desconocida: $1" >&2
+      exit 1
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#positional[@]} -ne 2 ]]; then
+  print_error "se requieren <proyecto> y <pr>." >&2
+  show_review_help >&2
+  exit 1
+fi
+proyecto_arg="${positional[0]}"
+pr_num="${positional[1]#\#}"
+if [[ ! "$pr_num" =~ ^[0-9]+$ ]]; then
+  print_error "<pr>: '${positional[1]}' no es un número de PR." >&2
+  exit 1
+fi
+if [[ -z "$repo_arg" ]]; then
+  print_error "--repo <miembro> es obligatorio (repo donde vive el PR)." >&2
+  exit 1
+fi
+if [[ -n "$kind_arg" && "$kind_arg" != agy && "$kind_arg" != cursor ]]; then
+  print_error "--kind: '$kind_arg' no es válido (valores permitidos: agy, cursor)." >&2
+  exit 1
+fi
+
+# El agente se llama rv-<miembro>-pr<N>: no choca con el RV del trío del ticket <N>.
+ticket="pr${pr_num}"
+ticket_repo_arg=""
+herdr_session=""
+kickoff=0
+dry_run=0
+export PJ_TRIO_NO_CLONE="${PJ_TRIO_NO_CLONE:-1}"
+trio_resolver_proyecto
+trio_cargar_config
+trio_nombres
+rv_kind="${kind_arg:-${RV_KIND:-agy}}"
+work_dir="${repo_path:-$project_dir}"
+ws_label="rv ${project_name}/${repo_name:-$project_name}#${pr_num}"
+agent_rv="$(nombre_agente rv)"
+
+if [[ -n "${bare_dir:-}" && -d "${bare_dir}" ]]; then
+  wt_prep="git -C ${bare_dir} fetch --prune origin && git -C ${bare_dir} remote set-head origin --auto"
+else
+  wt_prep="ravn-wt clone ${miembro_slug:-$pr_repo}"
+fi
+
+renderizar_review_prompt() {
+  cat <<EOF
+# Auditoría RV ad-hoc — ${pr_repo}#${pr_num}
+
+Sos RV de ${project_name}. Auditá el PR #${pr_num} de ${pr_repo} (puede estar abierto o ya mergeado; no es parte de un trío). No toques .trio/ ni el árbol del Home Repo ${project_dir}: esta revisión no deja archivos ahí.
+
+1. Bare central al día: \`${wt_prep}\`.
+2. Rama y estado del PR: \`gh pr view ${pr_num} -R ${pr_repo} --json headRefName,headRefOid,state,mergeCommit\`. Si la rama ya no existe en origin (PR mergeado), usá el merge commit como base.
+3. Worktree efímero (rama local rv/${pr_num} sobre la cabeza del PR, sin subirla):
+   \`ravn-wt create -N -r ${wt_raiz} -B origin/<rama-del-PR> -b rv/${pr_num} -p '' rv/${pr_num}\`
+   No borres ni empujes la rama del PR.
+4. Revisá el diff contra su base, el spec o issue que cierra y lo que documenta el repo (AGENTS.md, docs/, ADRs). Probalo de verdad en el worktree.
+5. Publicá el veredicto en GitHub: \`gh pr comment ${pr_num} -R ${pr_repo} --body "<veredicto>"\`. Empieza con \`APRUEBO <sha>\` (sha completo de la cabeza revisada) o \`BLOQUEO\`, y después las razones, con archivo y línea cuando aplique.
+6. Limpieza: \`git -C ${wt_raiz} worktree remove <ruta>\` y \`git -C ${wt_raiz} branch -D rv/${pr_num}\`.
+7. Terminá en idle con el veredicto y el link al comentario. No cierres el workspace: lo cierra quien te lanzó.
+EOF
+}
+
+if ! command -v herdr >/dev/null 2>&1; then
+  print_error "el comando 'herdr' no está instalado en el PATH." >&2
+  exit 1
+fi
+if ! ws_list_json="$(trio_herdr workspace list 2>&1)"; then
+  print_error "no se pudo comunicar con el servidor de herdr: ${ws_list_json}" >&2
+  exit 1
+fi
+existente="$(jq -r --arg l "$ws_label" '.result.workspaces[]? | select(.label == $l) | .workspace_id' <<<"$ws_list_json" 2>/dev/null | head -n1 || true)"
+if [[ -n "$existente" ]]; then
+  print_error "ya hay una revisión abierta en '${ws_label}' (${existente}); cerrala con: herdr workspace close ${existente}" >&2
+  exit 1
+fi
+
+# Prompt temporal fuera de .trio/ (el Home Repo queda intacto).
+prompt_dir="$(mktemp -d "${TMPDIR:-/tmp}/pj-trio-review.XXXXXX")"
+prompt_file="${prompt_dir}/rv-${pr_num}.md"
+renderizar_review_prompt > "$prompt_file"
+
+create_json="$(trio_herdr workspace create --cwd "$work_dir" --label "$ws_label" --no-focus)"
+if jq -e '.error' >/dev/null 2>&1 <<<"$create_json"; then
+  print_error "Error al crear el workspace en herdr: $(jq -r '.error.message // .error.code' <<<"$create_json")" >&2
+  rm -rf "$prompt_dir"
+  exit 1
+fi
+ws_id="$(jq -r '.result.workspace.workspace_id' <<<"$create_json")"
+rv_tab="$(jq -r '.result.tab.tab_id' <<<"$create_json")"
+rv_pane="$(jq -r '.result.root_pane.pane_id' <<<"$create_json")"
+trio_herdr tab rename "$rv_tab" rv >/dev/null
+trio_herdr pane rename "$rv_pane" "RV-${pr_num}" >/dev/null
+
+# Paso 1 del arranque: RV interactivo sin prompt (herdr registra su name).
+iniciar_agente_rol RV "$rv_pane" "$rv_kind"
+if ! esperar_agente_listo "$agent_rv" "$rv_pane"; then
+  print_error "${agent_rv} no quedó listo a tiempo en ${rv_pane}; el workspace '${ws_label}' (${ws_id}) queda abierto y el prompt en ${prompt_file}." >&2
+  exit 1
+fi
+prompt_target="$agent_rv"
+if ! trio_herdr agent get "$agent_rv" >/dev/null 2>&1; then
+  prompt_target="$rv_pane"
+fi
+
+# Paso 2 del arranque: el prompt de auditoría por `herdr agent prompt`.
+texto="Lee y segui al pie de la letra las instrucciones de auditoría del archivo ${prompt_file}"
+[[ "$rv_kind" == cursor ]] && texto="$(trio_cursor_rule_ref rv) ${texto}"
+if ! out="$(trio_herdr agent prompt "$prompt_target" "$texto" 2>&1)"; then
+  print_error "no se pudo enviar el prompt a ${agent_rv}: ${out}" >&2
+  exit 1
+fi
+
+print_info "RV (${rv_kind}) audita ${pr_repo}#${pr_num} en workspace '${ws_label}' (${ws_id}, ${rv_pane})."
+if [[ "$no_wait" -eq 1 ]]; then
+  print_info "Prompt: ${prompt_file}. Sin espera (--no-wait): el workspace queda abierto."
+  exit 0
+fi
+
+# Espera en 2 pasos: primero que arranque el turno, después que se asiente.
+if ! trio_herdr agent wait "$prompt_target" --until working --timeout "${PJ_TRIO_REVIEW_START_MS:-60000}" >/dev/null 2>&1; then
+  print_warn "${agent_rv} no pasó a working; el workspace '${ws_label}' (${ws_id}) queda abierto para revisarlo." >&2
+  exit 1
+fi
+fin_json=""
+if ! fin_json="$(trio_herdr agent wait "$prompt_target" --until idle --until "done" --until blocked --timeout "${PJ_TRIO_REVIEW_TIMEOUT_MS:-3600000}" 2>&1)"; then
+  print_warn "la revisión no terminó a tiempo: ${fin_json}; el workspace '${ws_label}' (${ws_id}) queda abierto." >&2
+  exit 1
+fi
+fin_estado="$(jq -r '.result.agent.agent_status // .result.agent_status // .result.status // empty' <<<"$fin_json" 2>/dev/null || true)"
+if [[ "$fin_estado" == blocked ]]; then
+  print_warn "${agent_rv} quedó blocked (espera una aprobación); el workspace '${ws_label}' (${ws_id}) queda abierto." >&2
+  exit 1
+fi
+
+# Último veredicto publicado en el PR (APRUEBO <sha> o BLOQUEO).
+veredicto_json="$(gh pr view "$pr_num" -R "$pr_repo" --json url,comments 2>/dev/null || true)"
+veredicto="$(jq -c '[.comments[]? | select(.body | test("^[[:space:]*#>]*(APRUEBO|BLOQUEO)"))] | last // empty' <<<"$veredicto_json" 2>/dev/null || true)"
+if [[ -z "$veredicto" ]]; then
+  print_warn "RV terminó sin veredicto en ${pr_repo}#${pr_num}; el workspace '${ws_label}' (${ws_id}) queda abierto." >&2
+  exit 1
+fi
+print_section "Veredicto RV — ${pr_repo}#${pr_num}"
+jq -r '.body' <<<"$veredicto" | sed 's/^/  /'
+print_info "Comentario: $(jq -r '.url // ""' <<<"$veredicto")"
+
+rm -rf "$prompt_dir"
+if [[ "$keep_workspace" -eq 1 ]]; then
+  print_info "Workspace '${ws_label}' (${ws_id}) queda abierto (--keep-workspace)."
+else
+  trio_herdr workspace close "$ws_id" >/dev/null
+  print_info "Workspace '${ws_label}' (${ws_id}) cerrado."
+fi
