@@ -145,18 +145,22 @@ enviar_kickoff() {
         prompt_target="$target_pane"
     fi
     local max_reintentos="${TRIO_KICKOFF_RETRIES:-2}"
-    local verify_secs="${TRIO_KICKOFF_VERIFY_SECS:-2}"
-    local intento=1 max_intentos=$(( max_reintentos + 1 )) kickoff_ok=0 out
+    # Confirmación reactiva: `herdr agent wait --until working` (vuelve apenas
+    # el agente arranca el turno); el timeout solo acota un prompt atascado.
+    local verify_ms=$(( ${TRIO_KICKOFF_VERIFY_SECS:-5} * 1000 ))
+    (( verify_ms > 0 )) || verify_ms=1
+    local intento=1 max_intentos=$(( max_reintentos + 1 )) kickoff_ok=0 out wait_out wait_estado
     while (( intento <= max_intentos )); do
         if ! out="$(trio_herdr agent prompt "$prompt_target" "$texto" 2>&1)"; then
             print_warn "no se pudo enviar el arranque a ${target_agent}: ${out}" >&2
             print_info "Pegalo a mano: pj-trio --print-kickoff ${project_name} ${ticket}${repo_arg:+ --repo $repo_arg}${ticket_repo_arg:+ --ticket-repo $ticket_repo_arg}" >&2
             return 0
         fi
-        if [[ "$verify_secs" != "0" ]]; then
-            sleep "$verify_secs"
+        wait_estado=""
+        if wait_out="$(trio_herdr agent wait "$prompt_target" --until working --timeout "$verify_ms" 2>/dev/null)"; then
+            wait_estado="$(jq -r '.result.agent.agent_status // .result.agent_status // .result.status // empty' <<<"$wait_out" 2>/dev/null || true)"
         fi
-        if _kickoff_aceptado "$prompt_target"; then
+        if [[ "$wait_estado" == working ]] || _kickoff_aceptado "$prompt_target"; then
             kickoff_ok=1
             break
         fi

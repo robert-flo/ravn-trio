@@ -93,6 +93,15 @@ case "${1:-} ${2:-}" in
   "agent send-keys")
     echo '{"result":{"ok":true}}'
     ;;
+  "agent wait")
+    # Con STUB_WAIT_WORKING, herdr confirma la transición a working tras el prompt.
+    if [[ -n "${STUB_WAIT_WORKING:-}" && " $* " == *" --until working "* ]]; then
+      echo '{"result":{"agent":{"agent_status":"working"}}}'
+    else
+      echo '{"error":{"code":"timeout","message":"timed out"}}' >&2
+      exit 1
+    fi
+    ;;
   *)
     exit 0
     ;;
@@ -110,6 +119,21 @@ grep -q '^agent send-keys pm-miembro-42 ctrl+u$' "$STUB_DIR/herdr_calls.log" \
   || fallo "debía limpiar la línea con ctrl+u antes de reintentar: $(cat "$STUB_DIR/herdr_calls.log")"
 jq -e '.estado == "en-curso" and .paso == "plan"' "$pj/.trio/miembro-42/status.json" >/dev/null \
   || fallo "tras reintento exitoso status.json debía quedar en-curso: $(cat "$pj/.trio/miembro-42/status.json")"
+
+# Cada intento confirma la entrega con herdr agent wait --until working (sin sleep fijo).
+[[ "$(grep -cE '^agent wait pm-miembro-42 --until working --timeout [0-9]+$' "$STUB_DIR/herdr_calls.log")" -ge 1 ]] \
+  || fallo "debía confirmar el arranque con herdr agent wait --until working: $(cat "$STUB_DIR/herdr_calls.log")"
+
+# 1b. herdr agent wait confirma working al primer intento: sin Ctrl+U ni reintento.
+rm -rf "$pj/.trio/miembro-42"
+export STUB_DIR="$tmp/s_wait"
+mkdir -p "$STUB_DIR"
+STUB_WAIT_WORKING=1 STUB_ACCEPT_ON_ATTEMPT=99 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+[[ "$(cat "$STUB_DIR/prompt_count")" -eq 1 ]] || fallo "con working confirmado no debía reintentar (prompt_count=$(cat "$STUB_DIR/prompt_count"))"
+if grep -q 'send-keys' "$STUB_DIR/herdr_calls.log"; then
+  fallo "con working confirmado no debía mandar ctrl+u"
+fi
+jq -e '.estado == "en-curso"' "$pj/.trio/miembro-42/status.json" >/dev/null || fallo "con working confirmado status.json debía quedar en-curso"
 
 # 2. Si agota los reintentos (nunca sale de idle ni muestra Generating...), marca status.json como blocked.
 rm -rf "$pj/.trio/miembro-42"

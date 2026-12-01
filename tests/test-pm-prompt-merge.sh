@@ -42,6 +42,12 @@ for dato in 'link del PR' 'APRUEBO' 'sha del merge' 'validación manual' 'herdr 
   grep -qF "$dato" <<<"$paso7" || fallo "el paso 7 no lleva: $dato"
 done
 
+# Paso 7: tras worktree remove, borrá la rama local issue/* (bare sin ramas huérfanas).
+grep -qF 'git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>' <<<"$paso7" || fallo "el paso 7 no borra la rama local tras worktree remove"
+linea_wt="$(grep -n 'worktree remove' <<<"$paso7" | head -n1 | cut -d: -f1)"
+linea_br="$(grep -n 'branch -D' <<<"$paso7" | head -n1 | cut -d: -f1)"
+(( linea_br >= linea_wt )) || fallo "branch -D debe ir después de worktree remove"
+
 # Sustitución de {{WORKSPACE_NOMBRE}} en pj-trio --print-kickoff.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

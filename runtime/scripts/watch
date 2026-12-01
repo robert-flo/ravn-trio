@@ -34,6 +34,12 @@ show_watch_help() {
     --no-notify           Desactiva alertas de escritorio (herdr notification show / notify-send).
     --json                Imprime el resultado como JSON.
     -h, --help            Muestra esta ayuda.
+
+  Entorno:
+    PJ_TRIO_WATCH_INTERVAL  Segundos por ciclo de vigilancia (default: 30).
+    PJ_TRIO_IDLE_CYCLES     Ciclos seguidos en idle tras working, sin cambio de
+                            paso ni heartbeat_at, para avisar estado_real=detenido
+                            con la cola del panel (default: 2).
 HELP_EOF
 }
 
@@ -146,10 +152,40 @@ collect_snapshot() {
         pr: ($it.pr // ""),
         head: ($it.head // ""),
         merge_danger: ($it.merge_danger // ""),
+        heartbeat_at: ($it.heartbeat_at // ""),
         timestamp: ($it.timestamp // "")
       }
     })
   ' <<<"$fleet_json"
+}
+
+# marcar_detenidos <prev> <curr>: arrastra entre ciclos si el agente de un ticket
+# en-curso ya estuvo working (visto_working) y cuántos ciclos seguidos lleva
+# idle sin cambiar paso ni heartbeat_at (idle_ciclos). Al llegar a
+# PJ_TRIO_IDLE_CYCLES (default 2) marca estado_real = "detenido". Un idle
+# inicial (sin working antes) o de un solo ciclo no cuenta. `done` es idle sin ver.
+marcar_detenidos() {
+  local prev_json="$1" curr_json="$2" ciclos="${PJ_TRIO_IDLE_CYCLES:-2}"
+  [[ "$ciclos" =~ ^[0-9]+$ && "$ciclos" -gt 0 ]] || ciclos=2
+  jq -S -n --argjson prev "$prev_json" --argjson curr "$curr_json" --argjson n "$ciclos" '
+    $curr | with_entries(
+      .key as $k | ($prev[$k] // null) as $p | .value as $c
+      | ($c.pm_herdr_status == "idle" or $c.pm_herdr_status == "done") as $idle
+      | .value += (
+          if $c.estado != "en-curso" then {visto_working: false, idle_ciclos: 0}
+          elif $c.pm_herdr_status == "working" then {visto_working: true, idle_ciclos: 0}
+          elif $idle and ($p != null) and ($p.visto_working // false) then
+            if ($c.paso == $p.paso) and (($c.heartbeat_at // "") == ($p.heartbeat_at // "")) then
+              {visto_working: true, idle_ciclos: (($p.idle_ciclos // 0) + 1)}
+            else {visto_working: true, idle_ciclos: 0}
+            end
+          else {visto_working: false, idle_ciclos: 0}
+          end
+        )
+      | if .value.idle_ciclos >= $n and (.value.estado_real == "vivo" or .value.estado_real == "colgado")
+        then .value.estado_real = "detenido" else . end
+    )
+  '
 }
 
 diff_snapshots() {
@@ -158,7 +194,7 @@ diff_snapshots() {
   local mode_verbose="${3:-$verbose}"
   jq -n --argjson prev "$prev_json" --argjson curr "$curr_json" --argjson verbose "$mode_verbose" '
     def is_actionable_real($r):
-      ($r == "sin-cuota" or $r == "colgado" or $r == "muerto" or $r == "terminado" or $r == "trabado");
+      ($r == "sin-cuota" or $r == "colgado" or $r == "muerto" or $r == "terminado" or $r == "trabado" or $r == "detenido");
 
     [
       ($curr | keys_unsorted[]) as $k
@@ -277,7 +313,11 @@ enrich_and_emit() {
     ev_session="$(jq -r '.session // ""' <<<"$ev")"
     tail_out=""
 
-    if [[ "$estado" == "needs-roberto" || "$estado" == "blocked" || "$pm_status" == "blocked" || "$pm_status" == "unknown" || "$estado_real" == "sin-cuota" || "$estado_real" == "colgado" || "$estado_real" == "muerto" || "$estado_real" == "trabado" ]]; then
+    if [[ "$estado_real" == "detenido" ]]; then
+      if [[ -n "$pm_agent" ]] && command -v herdr >/dev/null 2>&1; then
+        tail_out="$(trio_herdr_cmd "$ev_session" agent read "$pm_agent" 2>/dev/null | tail -n 20 || true)"
+      fi
+    elif [[ "$estado" == "needs-roberto" || "$estado" == "blocked" || "$pm_status" == "blocked" || "$pm_status" == "unknown" || "$estado_real" == "sin-cuota" || "$estado_real" == "colgado" || "$estado_real" == "muerto" || "$estado_real" == "trabado" ]]; then
       if [[ -n "$pm_agent" ]] && command -v herdr >/dev/null 2>&1; then
         tail_out="$(trio_herdr_cmd "$ev_session" agent read "$pm_agent" 2>/dev/null | tail -n 25 || true)"
       fi
@@ -345,7 +385,7 @@ notify_events() {
     target_state=""
     if [[ "$estado_real" != "$prev_estado_real" ]]; then
       case "$estado_real" in
-        sin-cuota|colgado|muerto|terminado|trabado) target_state="$estado_real" ;;
+        sin-cuota|colgado|muerto|terminado|trabado|detenido) target_state="$estado_real" ;;
       esac
     fi
     if [[ -z "$target_state" && "$estado" != "$prev_estado" ]]; then
@@ -402,7 +442,11 @@ emit_confirmed_events() {
   fi
 }
 
-curr_snapshot="$(collect_snapshot)"
+prev_snapshot="{}"
+if [[ -n "$snapshot_file" && -f "$snapshot_file" ]]; then
+  prev_snapshot="$(jq -e '.' "$snapshot_file" 2>/dev/null || echo "{}")"
+fi
+curr_snapshot="$(marcar_detenidos "$prev_snapshot" "$(collect_snapshot)")"
 
 if [[ -n "$snapshot_file" && -f "$snapshot_file" ]]; then
   if prev_snapshot="$(jq -e '.' "$snapshot_file" 2>/dev/null)"; then
@@ -449,7 +493,7 @@ while true; do
     sleep "$cycle"
   fi
 
-  curr_snapshot="$(collect_snapshot)"
+  curr_snapshot="$(marcar_detenidos "$baseline" "$(collect_snapshot)")"
   events="$(diff_snapshots "$baseline" "$curr_snapshot")"
   if [[ "$(jq 'length' <<<"$events")" -gt 0 ]]; then
     emit_confirmed_events "$baseline" "$curr_snapshot" "$events" "$verbose" 1

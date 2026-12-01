@@ -50,8 +50,8 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
      - Limpiá etiquetas `ready-for-agent` y `needs-*` del issue `{{TICKET}}` en `{{ISSUE_REPO}}` con `gh issue edit {{TICKET}} -R {{ISSUE_REPO}} --remove-label ready-for-agent`.
      - Escribí el reporte final en {{TRIO_DIR}}/os.md con el PR, el merge commit sha y la evidencia de pruebas.
      - `{{TRIO_STATUS}} --notify {{TRIO_DIR}} hecho cierre --pr <url> --head <sha> --merge-sha <merge_sha> --merge-danger "two-way / Low"`
-     - Commit + push del meta-repo {{PROYECTO_DIR}} y borrá el worktree: `git -C {{WT_RAIZ}} worktree remove <ruta>`.
-     - Como último comando, resolvé el `workspace_id` de `{{WORKSPACE_NOMBRE}}` con `herdr workspace list` y ejecutá `herdr workspace close <workspace_id>`.
+     - Commit + push del meta-repo {{PROYECTO_DIR}} y borrá el worktree: `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
+     - No cierres tu workspace: terminá en idle. El PM Orquestador lo cierra con `pj-trio close` tras verificar el merge en GitHub.
 
    - **Si NO califica para auto-merge** (Door: one-way, Blast Radius distinto de Low, fallo de CI, o no se pudo probar):
      - Etiquetá el PR: `gh pr edit <pr> -R {{PR_REPO}} --add-label ready-to-merge` (o `needs-info` si falta info o hubo bloqueo).

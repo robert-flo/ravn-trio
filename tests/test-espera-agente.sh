@@ -16,6 +16,8 @@ case "$1 $2" in
   "agent read") n=$((n+1)); echo "$n" >"$c"
      if (( n <= ${STUB_TRUST_READS:-0} )); then printf 'Do you trust the contents of this project?\n> Yes, I trust this folder\n'; else printf '%s\n' "${STUB_PROMPT:->}"; fi ;;
   "agent get") echo "{\"result\":{\"agent\":{\"agent_status\":\"${STUB_STATUS:-idle}\",\"interactive_ready\":${STUB_INTERACTIVE_READY:-true}}}}" ;;
+  "agent wait") echo "$*" >>"$STUB_DIR/waits"
+     echo "{\"result\":{\"agent\":{\"agent_status\":\"${STUB_STATUS:-idle}\"}}}" ;;
 esac
 STUB
 # shellcheck disable=SC2016
@@ -38,6 +40,14 @@ mkfifo "$tmp/tty"
 timeout 10 env TRIO_READY_TTY="$tmp/tty" bash -c 'esperar_agente_listo pm-x' 2>/dev/null \
   || fallo "idle directo debería estar listo sin pedir tecla"
 [[ ! -f "$tmp/notify" ]] || fallo "no debería notificar sin diálogo"
+# Espera reactiva: herdr agent wait por idle/done/blocked (sin sleeps fijos).
+grep -qE '^agent wait pm-x --until idle --until done --until blocked --timeout [0-9]+$' "$tmp/waits" \
+  || fallo "debería esperar con herdr agent wait --until idle --until done --until blocked: $(cat "$tmp/waits" 2>/dev/null)"
+
+# 1b. done (idle sin ver) también es listo.
+rm -f "$tmp/count" "$tmp/notify" "$tmp/waits"
+timeout 10 env STUB_STATUS=done TRIO_READY_TTY="$tmp/tty" TRIO_READY_TIMEOUT=2 bash -c 'esperar_agente_listo pm-x' 2>/dev/null \
+  || fallo "done debería contar como listo"
 
 # 2. Diálogo de confianza visible → aviso + pausa manual: sin tecla no avanza
 #    solo (el timeout de 1 s no lo mata) y con la tecla continúa.
