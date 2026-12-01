@@ -38,11 +38,20 @@ case "${1:-} ${2:-}" in
   "agent start")
     if [[ " $* " == *"Lee y segui"* ]]; then echo "prompt posicional en agent start" >&2; exit 1; fi
     touch "$STUB_DIR/started"
+    kind=agy; prev=""
+    for a in "$@"; do [[ "$prev" == "--kind" ]] && kind="$a"; prev="$a"; done
+    echo "$kind" > "$STUB_DIR/kind"
     echo "{\"result\":{\"agent\":{\"name\":\"${3:-}\",\"agent_status\":\"idle\",\"interactive_ready\":true}}}" ;;
   "agent get")
     [[ -f "$STUB_DIR/started" ]] || exit 1
-    echo "{\"result\":{\"agent\":{\"name\":\"${3:-}\",\"agent_status\":\"idle\",\"interactive_ready\":true,\"pane_id\":\"w9:p1\"}}}" ;;
-  "agent read") echo ">" ;;
+    echo "{\"result\":{\"agent\":{\"agent\":\"$(cat "$STUB_DIR/kind")\",\"name\":\"${3:-}\",\"agent_status\":\"idle\",\"interactive_ready\":true,\"pane_id\":\"w9:p1\"}}}" ;;
+  # Pantalla real de herdr 0.9.5: cursor-agent nunca muestra una línea '>' sola.
+  "agent read")
+    if [[ "$(cat "$STUB_DIR/kind" 2>/dev/null)" == cursor ]]; then
+      printf '  Cursor Agent\n\n  → Plan, search, build anything\n'
+    else
+      echo ">"
+    fi ;;
   "agent wait")
     if [[ " $* " == *" --until working "* ]]; then
       echo '{"result":{"agent":{"agent_status":"working"}}}'
@@ -139,7 +148,11 @@ grep -q 'APRUEBO abc1234' <<<"$out" || fallo "--keep-workspace debe imprimir el 
 
 # 4. --kind cursor: arranque sin prompt posicional; la regla rv va en el agent prompt.
 nuevo_stub s4
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" review "$pj" 77 --repo "$miembro" --kind cursor >/dev/null 2>&1 || fallo "review --kind cursor falló"
+# La pantalla del stub es la real de cursor-agent (sin línea '>'): antes del fix
+# de esperar_agente_listo esto vencía el timeout y review salía con 1.
+out4="$(PATH="$tmp/bin:$PATH" TRIO_READY_TIMEOUT=3 TRIO_READY_INTERVAL=0 "$aqui/pj-trio" review "$pj" 77 --repo "$miembro" --kind cursor 2>&1)" \
+  || fallo "review --kind cursor falló con la pantalla real de cursor-agent: $out4"
+grep -q 'APRUEBO abc1234' <<<"$out4" || fallo "review --kind cursor debe imprimir el veredicto: $out4"
 log="$STUB_DIR/herdr.log"
 grep -qE '^agent start rv-miembro-repo-pr77 --kind cursor --pane w9:p1 -- --yolo --trust --workspace '"$miembro"' --add-dir '"$pj"'$' "$log" \
   || fallo "arranque cursor inesperado: $(grep '^agent start' "$log")"

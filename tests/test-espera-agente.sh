@@ -15,7 +15,7 @@ c="$STUB_DIR/count"; n=$(cat "$c" 2>/dev/null || echo 0)
 case "$1 $2" in
   "agent read") n=$((n+1)); echo "$n" >"$c"
      if (( n <= ${STUB_TRUST_READS:-0} )); then printf 'Do you trust the contents of this project?\n> Yes, I trust this folder\n'; else printf '%s\n' "${STUB_PROMPT:->}"; fi ;;
-  "agent get") echo "{\"result\":{\"agent\":{\"agent_status\":\"${STUB_STATUS:-idle}\",\"interactive_ready\":${STUB_INTERACTIVE_READY:-true}}}}" ;;
+  "agent get") echo "{\"result\":{\"agent\":{\"agent\":\"${STUB_AGENT:-agy}\",\"agent_status\":\"${STUB_STATUS:-idle}\",\"interactive_ready\":${STUB_INTERACTIVE_READY:-true}}}}" ;;
   "agent wait") echo "$*" >>"$STUB_DIR/waits"
      echo "{\"result\":{\"agent\":{\"agent_status\":\"${STUB_STATUS:-idle}\"}}}" ;;
 esac
@@ -112,5 +112,47 @@ rc6=0
 timeout 10 env STUB_STATUS=idle STUB_INTERACTIVE_READY=true STUB_PROMPT="Cargando interfaz..." TRIO_READY_TTY="$tmp/tty" TRIO_READY_TIMEOUT=1 \
   bash -c 'esperar_agente_listo pm-x' 2>/dev/null || rc6=$?
 [[ "$rc6" -eq 1 ]] || fallo "sin prompt '>' en pantalla no debería retornar 0 (rc=$rc6)"
+
+# Hallazgo del run real (herdr 0.9.5, PR #85): cursor-agent queda idle con
+# interactive_ready=true en ~8 s, pero su pantalla es `  → Plan, search, build
+# anything` y nunca una línea `>` sola. Exigirle el `>` lo dejaba en timeout.
+pantalla_cursor='  → Plan, search, build anything'
+
+# 7. cursor idle + interactive_ready con la pantalla real → listo, sin pausa.
+rm -f "$tmp/count" "$tmp/notify"
+rc7=0
+timeout 10 env STUB_AGENT=cursor STUB_STATUS=idle STUB_INTERACTIVE_READY=true STUB_PROMPT="$pantalla_cursor" \
+  TRIO_READY_TTY="$tmp/tty" TRIO_READY_TIMEOUT=2 bash -c 'esperar_agente_listo rv-ravn-trio-pr85' 2>/dev/null || rc7=$?
+[[ "$rc7" -eq 0 ]] || fallo "cursor idle+interactive_ready con '→ Plan, search, build anything' debería estar listo (rc=$rc7)"
+[[ ! -f "$tmp/notify" ]] || fallo "cursor sin diálogo no debería notificar"
+
+# 8. cursor con interactive_ready=false: no basta la pantalla, vence al timeout.
+rm -f "$tmp/count"
+rc8=0
+timeout 10 env STUB_AGENT=cursor STUB_STATUS=idle STUB_INTERACTIVE_READY=false STUB_PROMPT="$pantalla_cursor" \
+  TRIO_READY_TTY="$tmp/tty" TRIO_READY_TIMEOUT=1 bash -c 'esperar_agente_listo rv-x' 2>/dev/null || rc8=$?
+[[ "$rc8" -eq 1 ]] || fallo "cursor con interactive_ready=false no debería retornar 0 (rc=$rc8)"
+
+# 9. cursor con diálogo de confianza en pantalla: sigue avisando y no da listo solo.
+rm -f "$tmp/count" "$tmp/notify"
+rc9=0
+timeout 10 env STUB_AGENT=cursor STUB_TRUST_READS=999 TRIO_READY_TTY="$tmp/no-existe" TRIO_READY_TIMEOUT=1 \
+  bash -c 'esperar_agente_listo rv-x' 2>/dev/null || rc9=$?
+[[ "$rc9" -eq 1 ]] || fallo "cursor con diálogo de confianza no debería dar listo (rc=$rc9)"
+[[ -f "$tmp/notify" ]] || fallo "cursor con diálogo de confianza debería notificar"
+
+# 10. agy conserva el chequeo del '>': la pantalla de cursor no le alcanza.
+rm -f "$tmp/count"
+rc10=0
+timeout 10 env STUB_AGENT=agy STUB_STATUS=idle STUB_INTERACTIVE_READY=true STUB_PROMPT="$pantalla_cursor" \
+  TRIO_READY_TTY="$tmp/tty" TRIO_READY_TIMEOUT=1 bash -c 'esperar_agente_listo pm-x' 2>/dev/null || rc10=$?
+[[ "$rc10" -eq 1 ]] || fallo "agy sin línea '>' no debería retornar 0 (rc=$rc10)"
+
+# 11. Aserción estática: la regla de listo distingue cursor por .result.agent.agent
+#     y el '>' sigue exigido para agy.
+grep -qF '.result.agent.agent' "$aqui/runtime/lib/trio_agy.sh" \
+  || fallo "esperar_agente_listo debe leer .result.agent.agent para distinguir cursor"
+grep -qF "'^[[:space:]]*>[[:space:]]*\$'" "$aqui/runtime/lib/trio_agy.sh" \
+  || fallo "esperar_agente_listo debe conservar el chequeo del prompt '>' para agy"
 
 echo "OK espera de agente"
