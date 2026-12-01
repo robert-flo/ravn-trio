@@ -367,7 +367,7 @@ if [[ "$dry_run" -eq 1 ]]; then
     echo "[dry-run] Worktree: $wt_dir | cwd: $work_dir"
     echo "[dry-run] Escribir prompt de relevo en $resume_file"
     if [[ -n "$ws_id_fleet" ]]; then
-        echo "[dry-run] $local_herdr_prefix pane create/replace en workspace $ws_id_fleet (tab $target_role, pane $pane_title)"
+        echo "[dry-run] $local_herdr_prefix pane split <pane_viejo> --direction right --no-focus --cwd \"$work_dir\" + pane close <pane_viejo> en workspace $ws_id_fleet (tab $target_role, pane $pane_title; tab create si falta)"
     else
         echo "[dry-run] $local_herdr_prefix workspace create --cwd \"$work_dir\" --label \"$ws_label\" --no-focus"
     fi
@@ -396,10 +396,13 @@ if [[ -n "$ws_id" ]]; then
     target_tab="$(jq -r --arg lbl "$target_role" '.result.tabs[]? | select(.label == $lbl) | .tab_id' <<<"$tabs_json" | head -n 1)"
     if [[ -n "$target_tab" ]]; then
         old_pane="$(jq -r --arg t "$target_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' <<<"$panes_json" | head -n 1)"
-        new_pane_json="$(trio_herdr pane create --tab "$target_tab" --cwd "$work_dir")"
-        target_pane="$(jq -r '.result.pane.pane_id // .result.pane_id // empty' <<<"$new_pane_json" 2>/dev/null || true)"
-        if [[ -n "$target_pane" && -n "$old_pane" && "$target_pane" != "$old_pane" ]]; then
-            trio_herdr pane close "$old_pane" >/dev/null 2>&1 || true
+        # herdr 0.9.5 no crea panes sueltos en una tab: se parte el pane viejo y se cierra.
+        if [[ -n "$old_pane" ]]; then
+            new_pane_json="$(trio_herdr pane split "$old_pane" --direction right --no-focus --cwd "$work_dir")"
+            target_pane="$(jq -r '.result.pane.pane_id // empty' <<<"$new_pane_json" 2>/dev/null || true)"
+            if [[ -n "$target_pane" && "$target_pane" != "$old_pane" ]]; then
+                trio_herdr pane close "$old_pane" >/dev/null 2>&1 || true
+            fi
         fi
         [[ -n "$target_pane" ]] || target_pane="$old_pane"
     else

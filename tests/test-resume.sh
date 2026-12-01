@@ -98,18 +98,30 @@ case "\${1:-} \${2:-}" in
     fi
     ;;
   "tab list")
-    echo '{"result":{"tabs":[{"tab_id":"t1","label":"pm"},{"tab_id":"t2","label":"wk"}]}}'
+    if [[ -f "$tmp/sin_tab_wk" ]]; then
+      echo '{"result":{"tabs":[{"tab_id":"t1","label":"pm"}]}}'
+    else
+      echo '{"result":{"tabs":[{"tab_id":"t1","label":"pm"},{"tab_id":"t2","label":"wk"}]}}'
+    fi
     ;;
   "pane list")
     echo '{"result":{"panes":[{"pane_id":"p1","tab_id":"t1"},{"pane_id":"p2","tab_id":"t2"}]}}'
     ;;
   "pane create")
+    # herdr 0.9.5 no tiene \`pane create\`: sale con exit 2 (sintaxis inválida).
+    echo "error: unrecognized subcommand 'create'" >&2
+    exit 2
+    ;;
+  "pane split")
     echo '{"result":{"pane":{"pane_id":"p2_new"}}}'
+    ;;
+  "tab create")
+    echo '{"result":{"tab":{"tab_id":"t_wk"},"root_pane":{"pane_id":"p_tab"}}}'
     ;;
   "workspace create")
     echo '{"result":{"workspace":{"workspace_id":"w_new"},"tab":{"tab_id":"t_new"},"root_pane":{"pane_id":"p_new"}}}'
     ;;
-  "pane close"|"pane rename"|"tab rename"|"tab create"|"agent start"|"agent prompt")
+  "pane close"|"pane rename"|"tab rename"|"agent start"|"agent prompt")
     echo '{"ok":true}'
     ;;
   *)
@@ -188,8 +200,12 @@ cat > "$pj/.trio/miembro-repo-230/status.json" <<EOF
 EOF
 : > "$herdr_log"
 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk >/dev/null
-grep -qF -- 'pane create --tab t2 --cwd '"$miembro" "$herdr_log" || fallo "no creó pane con --cwd miembro: $(cat "$herdr_log")"
+grep -qF -- 'pane split p2 --direction right --no-focus --cwd '"$miembro" "$herdr_log" \
+  || fallo "no partió el pane viejo con pane split --cwd miembro: $(cat "$herdr_log")"
 grep -qF -- 'pane close p2' "$herdr_log" || fallo "no cerró pane previo p2"
+if grep -qF -- 'pane create' "$herdr_log"; then
+  fallo "invocó pane create (no existe en herdr 0.9.5): $(cat "$herdr_log")"
+fi
 grep -qE "agent start wk-miembro-repo-230 --kind cursor --pane p2_new -- .*--workspace $miembro --add-dir $pj" "$herdr_log" \
   || fallo "no arrancó cursor con --workspace miembro y --add-dir meta-repo: $(cat "$herdr_log")"
 jq -e '.owner == "wk-miembro-repo-230" and .lease_expires_at != "2020-01-01T00:00:00-06:00" and (.lease_expires_at // "") != ""' "$pj/.trio/miembro-repo-230/status.json" >/dev/null \
@@ -236,5 +252,35 @@ grep -qF -- 'agent start wk-miembro-repo-230 --kind agy --pane p_new -- --agent 
   || fallo "no arrancó agy con --agent y --add-dir: $(cat "$herdr_log")"
 grep -qF -- 'agent prompt wk-miembro-repo-230' "$herdr_log" \
   || fallo "no envió prompt de relevo a agy: $(cat "$herdr_log")"
+
+# 9. Sin tab del rol en el workspace abierto: crea la tab con tab create (sin pane split/create)
+echo "muerto" > "$mode_file"
+write_status "$future_iso"
+touch "$tmp/sin_tab_wk"
+: > "$herdr_log"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk >/dev/null
+grep -qF -- 'tab create --workspace w1 --cwd '"$miembro"' --label wk --no-focus' "$herdr_log" \
+  || fallo "no creó la tab wk faltante: $(cat "$herdr_log")"
+grep -qF -- 'agent start wk-miembro-repo-230 --kind cursor --pane p_tab' "$herdr_log" \
+  || fallo "no arrancó el agente en el pane de la tab nueva: $(cat "$herdr_log")"
+if grep -qE -- 'pane (create|split)' "$herdr_log"; then
+  fallo "no debía crear ni partir panes con la tab ausente: $(cat "$herdr_log")"
+fi
+rm -f "$tmp/sin_tab_wk"
+
+# 10. --dry-run anuncia pane split + close (no pane create)
+echo "muerto" > "$mode_file"
+write_status "$future_iso"
+dry_out="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk --dry-run)"
+grep -qF -- 'pane split' <<<"$dry_out" || fallo "--dry-run no anuncia pane split: $dry_out"
+if grep -qF -- 'pane create' <<<"$dry_out"; then
+  fallo "--dry-run todavía anuncia pane create: $dry_out"
+fi
+
+# 11. Aserción estática (hallazgo real en herdr 0.9.5: pane create sale con exit 2):
+# ningún módulo del runtime vuelve a invocar `herdr pane create`.
+if grep -rnE 'pane create' "$aqui/runtime" "$aqui/pj-trio"; then
+  fallo "el runtime todavía invoca 'pane create', inexistente en herdr 0.9.5"
+fi
 
 echo "OK resume"
