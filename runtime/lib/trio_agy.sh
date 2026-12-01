@@ -35,17 +35,21 @@ _trio_pausa_manual() {
     return 0
 }
 
-# esperar_agente_listo <agente> [<pane_id>]: 0 si quedó idle con
-# interactive_ready=true y el prompt `>` visible sin diálogo de confianza (o si
+# esperar_agente_listo <agente> [<pane_id>]: 0 si quedó idle (o done) con
+# interactive_ready=true y el prompt `>` visible (cursor: sin exigir el `>`, que
+# cursor-agent no muestra) sin diálogo de confianza (o si
 # el usuario pulsó una tecla sobre el diálogo); 1 si venció el timeout sin
 # diálogo (o sin entrada de dónde leer la tecla).
-# Mira `herdr agent get` (agent_status + interactive_ready) y `herdr agent read` (pantalla).
+# Espera reactiva con `herdr agent wait --until idle --until done --until blocked`
+# (el diálogo de confianza sale como blocked) y confirma con `herdr agent get`
+# (agent_status + interactive_ready) y `herdr agent read` (pantalla).
 esperar_agente_listo() {
     local agente="$1" fallback_pane="${2:-}"
     local -a herdr_cmd=(herdr)
     [[ -n "${herdr_session:-}" ]] && herdr_cmd+=(--session "$herdr_session")
     local timeout="${TRIO_READY_TIMEOUT:-180}" intervalo="${TRIO_READY_INTERVAL:-2}"
-    local inicio=$SECONDS avisado=0 pausa=1 agent_json estado interactive_ready pantalla target
+    local tramo_ms="${TRIO_READY_WAIT_SLICE_MS:-10000}"
+    local inicio=$SECONDS avisado=0 pausa=1 agent_json estado interactive_ready kind_agente pantalla target restante_ms
     while (( SECONDS - inicio < timeout )); do
         target="$agente"
         if [[ -n "$fallback_pane" ]] && ! "${herdr_cmd[@]}" agent get "$target" >/dev/null 2>&1; then
@@ -63,11 +67,26 @@ esperar_agente_listo() {
             # Sin tty de dónde leer la tecla: como antes, sondeo hasta el timeout.
             pausa=0
         else
+            restante_ms=$(( (timeout - (SECONDS - inicio)) * 1000 ))
+            (( restante_ms < tramo_ms )) || restante_ms="$tramo_ms"
+            (( restante_ms > 0 )) || restante_ms=1
+            "${herdr_cmd[@]}" agent wait "$target" --until idle --until "done" --until blocked --timeout "$restante_ms" >/dev/null 2>&1 || true
+            pantalla="$("${herdr_cmd[@]}" agent read "$target" 2>/dev/null | tail -n 60 || true)"
             agent_json="$("${herdr_cmd[@]}" agent get "$target" 2>/dev/null || true)"
             estado="$(jq -r '.result.agent.agent_status // .result.agent.status // .result.status // empty' <<<"$agent_json" 2>/dev/null || true)"
             interactive_ready="$(jq -r '.result.agent.interactive_ready // .result.interactive_ready // false' <<<"$agent_json" 2>/dev/null || true)"
-            if [[ "$estado" == idle && "$interactive_ready" == true ]] && grep -qE '^[[:space:]]*>[[:space:]]*$' <<<"$pantalla"; then
-                return 0
+            kind_agente="$(jq -r '.result.agent.agent // empty' <<<"$agent_json" 2>/dev/null || true)"
+            if [[ ("$estado" == idle || "$estado" == "done") && "$interactive_ready" == true ]]; then
+                # agy: exige la línea `>` sola. cursor-agent nunca la muestra (su
+                # prompt es `→ Plan, search, build anything`): basta interactive_ready
+                # sin diálogo de confianza en pantalla.
+                if grep -qE '^[[:space:]]*>[[:space:]]*$' <<<"$pantalla"; then
+                    return 0
+                fi
+                if [[ "$kind_agente" == cursor ]] \
+                    && ! grep -qiE 'trust (the contents of )?this (project|folder)|Yes, I trust this folder' <<<"$pantalla"; then
+                    return 0
+                fi
             fi
         fi
         sleep "$intervalo"

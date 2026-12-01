@@ -53,7 +53,8 @@ Opciones:
                     sale de origin/<rama> y el PR va contra <rama>. Sin --base
                     (trivial), sale de origin/HEAD y el PR va a la rama por defecto.
   --dry-run         Muestra los comandos sin ejecutarlos.
-  --no-kickoff      No envía el prompt de arranque al PM.
+  --no-kickoff      Escribe kickoff.md y el status.json inicial, pero no envía
+                    el prompt de arranque al PM (sin herdr agent prompt).
   --print-kickoff   Imprime el prompt de arranque del PM y sale (no toca herdr).
   -h, --help        Muestra esta ayuda.
 EOF
@@ -278,8 +279,7 @@ if [[ "$dry_run" -eq 1 ]]; then
         echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_os>\" \"OS-${ticket}\""
 
         if [[ -n "$OS_KIND" ]]; then
-            trio_construir_args_agente "OS" "$OS_KIND" "${trio_dir}/kickoff.md"
-            [[ "$trio_kickoff_inline" -eq 1 ]] && kickoff_en_arranque=1
+            trio_construir_args_agente "OS" "$OS_KIND"
             extra_args="--"
             for a in "${trio_agent_args[@]}"; do
                 if [[ "$a" == -* && "$a" != *[[:space:]]* ]]; then
@@ -311,8 +311,7 @@ if [[ "$dry_run" -eq 1 ]]; then
                 RV) k="$RV_KIND"; an="$agent_rv" ;;
             esac
             if [[ -n "$k" ]]; then
-                trio_construir_args_agente "$role" "$k" "${trio_dir}/kickoff.md"
-                [[ "$trio_kickoff_inline" -eq 1 ]] && kickoff_en_arranque=1
+                trio_construir_args_agente "$role" "$k"
                 extra_args="--"
                 for a in "${trio_agent_args[@]}"; do
                     if [[ "$a" == -* && "$a" != *[[:space:]]* ]]; then

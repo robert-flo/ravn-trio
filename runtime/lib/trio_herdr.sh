@@ -78,7 +78,7 @@ enviar_kickoff() {
         target_agent="$agent_os"
         target_pane="${os_pane:-}"
     fi
-    if [[ "$kickoff" -eq 0 || -z "$target_kind" ]]; then
+    if [[ -z "$target_kind" ]]; then
         return 0
     fi
     if [[ "${pm_fallo_inicio:-0}" -eq 1 ]]; then
@@ -91,13 +91,20 @@ enviar_kickoff() {
     local -a status_session_args=()
     [[ -n "${herdr_session:-}" ]] && status_session_args=(--session "$herdr_session")
 
-    if [[ "${kickoff_en_arranque:-0}" -eq 1 ]]; then
-        # cursor ya recibió el arranque al iniciar.
-        echo "Arranque enviado a ${target_agent} al iniciar ${target_kind} (sesión interactiva)."
+    if [[ "$kickoff" -eq 0 ]]; then
+        # --no-kickoff: el arranque y el status.json inicial quedan escritos
+        # (fleet/watch los ven); solo se omite `herdr agent prompt`.
+        local kickoff_manual="${trio_dir}/kickoff.md"
+        if [[ "$dry_run" -eq 1 ]]; then
+            echo "[dry-run] escribir ${kickoff_manual} (--no-kickoff: sin herdr agent prompt)"
+            [[ -f "${trio_dir}/status.json" ]] || "$trio_status" --dry-run "${status_session_args[@]}" "$trio_dir" en-curso plan
+            return 0
+        fi
+        mkdir -p "$trio_dir"
+        renderizar_kickoff > "$kickoff_manual" || return 1
+        echo "Arranque escrito en ${kickoff_manual}; no se envía a ${target_agent} (--no-kickoff)."
         if [[ -f "${trio_dir}/status.json" ]]; then
             echo "status.json ya existía; se conserva (el agente retoma desde ahí)."
-        elif [[ "$dry_run" -eq 1 ]]; then
-            "$trio_status" --dry-run "${status_session_args[@]}" "$trio_dir" en-curso plan
         else
             "$trio_status" "${status_session_args[@]}" "$trio_dir" en-curso plan
         fi
@@ -109,6 +116,11 @@ enviar_kickoff() {
     fi
     local kickoff_file="${pm_kickoff_file:-${trio_dir}/kickoff.md}"
     local texto="Lee y segui al pie de la letra las instrucciones de arranque del archivo ${kickoff_file}"
+    if [[ "$target_kind" == cursor ]]; then
+        local rule_name="pm-trio"
+        [[ "$target_rol" == os ]] && rule_name="os"
+        texto="$(trio_cursor_rule_ref "$rule_name") ${texto}"
+    fi
     if [[ "$dry_run" -eq 1 ]]; then
         echo "[dry-run] mkdir -p \"$trio_dir\""
         if [[ -n "${herdr_session:-}" ]]; then
@@ -133,18 +145,22 @@ enviar_kickoff() {
         prompt_target="$target_pane"
     fi
     local max_reintentos="${TRIO_KICKOFF_RETRIES:-2}"
-    local verify_secs="${TRIO_KICKOFF_VERIFY_SECS:-2}"
-    local intento=1 max_intentos=$(( max_reintentos + 1 )) kickoff_ok=0 out
+    # Confirmación reactiva: `herdr agent wait --until working` (vuelve apenas
+    # el agente arranca el turno); el timeout solo acota un prompt atascado.
+    local verify_ms=$(( ${TRIO_KICKOFF_VERIFY_SECS:-5} * 1000 ))
+    (( verify_ms > 0 )) || verify_ms=1
+    local intento=1 max_intentos=$(( max_reintentos + 1 )) kickoff_ok=0 out wait_out wait_estado
     while (( intento <= max_intentos )); do
         if ! out="$(trio_herdr agent prompt "$prompt_target" "$texto" 2>&1)"; then
             print_warn "no se pudo enviar el arranque a ${target_agent}: ${out}" >&2
             print_info "Pegalo a mano: pj-trio --print-kickoff ${project_name} ${ticket}${repo_arg:+ --repo $repo_arg}${ticket_repo_arg:+ --ticket-repo $ticket_repo_arg}" >&2
             return 0
         fi
-        if [[ "$verify_secs" != "0" ]]; then
-            sleep "$verify_secs"
+        wait_estado=""
+        if wait_out="$(trio_herdr agent wait "$prompt_target" --until working --timeout "$verify_ms" 2>/dev/null)"; then
+            wait_estado="$(jq -r '.result.agent.agent_status // .result.agent_status // .result.status // empty' <<<"$wait_out" 2>/dev/null || true)"
         fi
-        if _kickoff_aceptado "$prompt_target"; then
+        if [[ "$wait_estado" == working ]] || _kickoff_aceptado "$prompt_target"; then
             kickoff_ok=1
             break
         fi
@@ -302,20 +318,15 @@ instalar_integraciones() {
     done
 }
 
-# Construye trio_agent_args=() y trio_kickoff_inline=0|1 para <role> <kind> <kickoff_file>.
+# Construye trio_agent_args=() para <role> <kind>. agy y cursor arrancan igual,
+# en 2 pasos: sin prompt posicional (herdr registra el `name` del agente) y
+# después enviar_kickoff manda el arranque por `herdr agent prompt`.
 trio_construir_args_agente() {
-    local role="$1" kind="$2" kickoff_file="${3:-}"
+    local role="$1" kind="$2"
     trio_agent_args=()
-    trio_kickoff_inline=0
 
     if [[ "$kind" == cursor ]]; then
         trio_agent_args=(--yolo --trust --workspace "${work_dir:-$miembro_dir}" --add-dir "$project_dir")
-        if [[ ("$role" == PM || "$role" == OS) && "$kickoff" -eq 1 && -n "$kickoff_file" ]]; then
-            local rule_name="pm-trio"
-            [[ "$role" == OS ]] && rule_name="os"
-            trio_agent_args+=("$(trio_cursor_rule_ref "$rule_name") Lee y segui al pie de la letra las instrucciones de arranque del archivo ${kickoff_file}")
-            trio_kickoff_inline=1
-        fi
         return 0
     fi
 
@@ -324,9 +335,7 @@ trio_construir_args_agente() {
         # El pane abre en el miembro; el meta-repo se añade al workspace de agy.
         trio_agent_args+=(--add-dir "$project_dir")
     fi
-    # Para agy se arranca sin -i para que herdr detecte interactive_ready=true
-    # y registre el `name` del agente; luego enviar_kickoff manda el arranque
-    # de una línea vía `herdr agent prompt` apuntando a kickoff.md.
+    # Sin -i: herdr detecta interactive_ready=true y registra el `name`.
 }
 
 # 11. Inicio de agentes por rol
@@ -363,7 +372,7 @@ iniciar_agente_rol() {
         return 0
     fi
 
-    local archivo_kickoff="" kickoff_target=0
+    local archivo_kickoff=""
     # Un PM o OS recién lanzado no tiene contexto: recibe siempre el arranque, aunque
     # exista status.json (p. ej. de un intento anterior en que no arrancó).
     if [[ ("$role" == PM || "$role" == OS) && ("$kind" == agy || "$kind" == cursor) && "$kickoff" -eq 1 ]]; then
@@ -382,8 +391,7 @@ iniciar_agente_rol() {
 
     [[ "$role" == PM || "$role" == OS ]] && pm_recien_lanzado=1
 
-    trio_construir_args_agente "$role" "$kind" "$archivo_kickoff"
-    kickoff_target="$trio_kickoff_inline"
+    trio_construir_args_agente "$role" "$kind"
 
     # Margen breve para que el shell del pane recién creado termine de tomar el PTY.
     if [[ "${TRIO_PANE_SETTLE_SECS:-0.3}" != "0" ]]; then
@@ -410,7 +418,6 @@ iniciar_agente_rol() {
         # comando en el pane) significan que el agente se lanzó aunque herdr no lo confirmó.
         if echo "$start_output" | jq -e '.error.code == "agent_not_ready" or .error.code == "timeout"' >/dev/null 2>&1; then
             print_warn "${role}: herdr no confirmó el arranque a tiempo (diálogo de confianza?); ${kind} ya quedó lanzado en ${pane_id}." >&2
-            if [[ "$kickoff_target" -eq 1 ]]; then kickoff_en_arranque=1; fi
         else
             if [[ "$role" == PM || "$role" == OS ]]; then pm_fallo_inicio=1; fi
             local err_msg pane_tail
@@ -434,7 +441,6 @@ iniciar_agente_rol() {
             fi
         fi
     else
-        [[ "$role" == PM || "$role" == OS ]] && pm_start_confirmed=1
-        if [[ "$kickoff_target" -eq 1 ]]; then kickoff_en_arranque=1; fi
+        if [[ "$role" == PM || "$role" == OS ]]; then pm_start_confirmed=1; fi
     fi
 }

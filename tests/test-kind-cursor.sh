@@ -23,8 +23,13 @@ pm_line="$(grep 'herdr agent start "pm-miembro-89"' <<<"$out" || true)"
 grep -q -- '--kind "cursor"' <<<"$pm_line" || fallo "PM sin --kind cursor: $pm_line"
 grep -q -- '--yolo --trust --workspace "'"$tmp"'/miembro" --add-dir "'"$tmp"'/HR-DEMO"' <<<"$pm_line" \
     || fallo "PM sin flags esperados: $pm_line"
-grep -q "@$tmp/HR-DEMO/.cursor/rules/pm-trio-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md" <<<"$pm_line" \
-    || fallo "PM sin mención absoluta a pm-trio-hr-demo.mdc + kickoff: $pm_line"
+# Arranque en 2 pasos (igual que agy): sin prompt posicional para que herdr
+# registre el name; el arranque va después por herdr agent prompt.
+if grep -q '.cursor/rules/' <<<"$pm_line"; then
+    fallo "PM no debe llevar prompt posicional al arranque: $pm_line"
+fi
+grep -qF "herdr agent prompt \"pm-miembro-89\" \"@$tmp/HR-DEMO/.cursor/rules/pm-trio-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md\"" <<<"$out" \
+    || fallo "PM sin arranque vía herdr agent prompt con pm-trio-hr-demo.mdc + kickoff: $out"
 
 for rol in wk rv; do
     rline="$(grep "herdr agent start \"${rol}-miembro-89\"" <<<"$out" || true)"
@@ -37,9 +42,6 @@ for rol in wk rv; do
     fi
 done
 
-if grep -q 'herdr agent prompt' <<<"$out"; then
-    fallo "PM recibió kickoff inline; no debe llamar herdr agent prompt"
-fi
 
 # 2. --dry-run --oneshot --kind cursor
 out_os="$("$aqui/pj-trio" --dry-run --oneshot --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
@@ -49,8 +51,11 @@ os_line="$(grep 'herdr agent start "os-miembro-89"' <<<"$out_os" || true)"
 grep -q -- '--kind "cursor"' <<<"$os_line" || fallo "OS sin --kind cursor: $os_line"
 grep -q -- '--yolo --trust --workspace "'"$tmp"'/miembro" --add-dir "'"$tmp"'/HR-DEMO"' <<<"$os_line" \
     || fallo "OS sin flags esperados: $os_line"
-grep -q "@$tmp/HR-DEMO/.cursor/rules/os-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md" <<<"$os_line" \
-    || fallo "OS sin mención absoluta a os-hr-demo.mdc + kickoff: $os_line"
+if grep -q '.cursor/rules/' <<<"$os_line"; then
+    fallo "OS no debe llevar prompt posicional al arranque: $os_line"
+fi
+grep -qF "herdr agent prompt \"os-miembro-89\" \"@$tmp/HR-DEMO/.cursor/rules/os-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md\"" <<<"$out_os" \
+    || fallo "OS sin arranque vía herdr agent prompt con os-hr-demo.mdc + kickoff: $out_os"
 
 # 3. --kind agy explícito y default sin --kind (contrato agy intacto, incluso con PJ_TRIO_KIND=cursor)
 out_agy="$("$aqui/pj-trio" --dry-run --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
@@ -115,5 +120,11 @@ EOF
 chmod +x "$tmp/bin_mise/mise"
 err_mise="$(PATH="$tmp/bin_mise:/usr/bin:/bin" "$aqui/pj-trio" --kind cursor "$tmp/HR-DEMO" 89 2>&1 || true)"
 grep -q 'herdr_called' <<<"$err_mise" || fallo "con mise x cursor-agent válido no avanzó a herdr: $err_mise"
+
+# 8. Aserción estática (hallazgo real w1–w5, herdr 0.9.5: prompt inline en cursor
+# deja al agente sin name): ningún builder del arranque vuelve a embeberlo.
+if grep -rn 'trio_kickoff_inline\|kickoff_en_arranque' "$aqui/runtime"; then
+    fallo "el runtime vuelve a embeber el arranque inline al iniciar cursor"
+fi
 
 echo "OK kind cursor"

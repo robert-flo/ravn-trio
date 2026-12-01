@@ -40,7 +40,18 @@ grep -q "$tmp/pj-demo/.trio/miembro-42" <<<"$k" || fallo "carpeta de handoff err
 grep -q "os.md" <<<"$k" || fallo "falta referencia a os.md"
 grep -q "Door: two-way" <<<"$k" || fallo "falta regla Door: two-way"
 grep -q "Blast Radius: Low" <<<"$k" || fallo "falta regla Blast Radius: Low"
-grep -q "herdr workspace close" <<<"$k" || fallo "falta herdr workspace close"
+# Hallazgo real (w1–w5): el OS cerraba su propio workspace y colgaba
+# `herdr agent wait`; el cierre lo hace el PM Orquestador con `pj-trio close`.
+if grep -q "herdr workspace close" <<<"$k"; then
+    fallo "el prompt de OS no debe cerrar su propio workspace (herdr workspace close)"
+fi
+grep -q "pj-trio close" <<<"$k" || fallo "el prompt de OS debe dejar el cierre del workspace a pj-trio close"
+# Limpieza de la rama local tras borrar el worktree (sin ramas issue/* huérfanas en el bare).
+linea_wt="$(grep -n 'worktree remove' <<<"$k" | head -n1 | cut -d: -f1)"
+linea_br="$(grep -n 'branch -D issue/42-' <<<"$k" | head -n1 | cut -d: -f1)"
+[[ -n "$linea_wt" && -n "$linea_br" ]] || fallo "el prompt de OS no borra la rama local tras worktree remove"
+(( linea_br >= linea_wt )) || fallo "el borrado de la rama local debe ir después de worktree remove"
+grep -qE "git -C [^ ]+ branch -D issue/42-<slug>" <<<"$k" || fallo "branch -D no apunta a la raíz de worktrees: $(grep 'branch -D' <<<"$k")"
 
 # 3. subcomando kickoff con --oneshot
 k2="$("$aqui/pj-trio" kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro" --oneshot)"

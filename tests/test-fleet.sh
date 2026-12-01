@@ -409,4 +409,41 @@ comp_gh="$(PJ_TRIO_ROOTS="$tmp" bash -c '
 ')"
 grep -qx -- '--no-gh' <<<"$comp_gh" || fallo "completion de fleet debe incluir --no-gh: $comp_gh"
 
+# Agente vivo sin name en el workspace (arranque cursor inline, herdr 0.9.5):
+# fleet lo encuentra por workspace/pane y nunca reporta estado_real=muerto.
+pj_sn="$tmp/HR-SINNAME"
+git init -q "$pj_sn"
+echo 'proyecto: HR-SINNAME' > "$pj_sn/proyecto.yml"
+mkdir -p "$pj_sn/.trio/ravn-trio-40" "$pj_sn/.trio/ravn-trio-41"
+ahora_sn="$(date --iso-8601=seconds)"
+for n in 40 41; do
+  cat > "$pj_sn/.trio/ravn-trio-${n}/status.json" <<EOF
+{"ticket":"ravn-trio-${n}","estado":"en-curso","paso":"pm","timestamp":"$ahora_sn","heartbeat_at":"$ahora_sn"}
+EOF
+done
+mkdir -p "$tmp/bin_sinname"
+cat > "$tmp/bin_sinname/herdr" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "workspace list")
+    echo '{"result":{"workspaces":[{"workspace_id":"w40","label":"trio HR-SINNAME/ravn-trio#40"},{"workspace_id":"w41","label":"trio HR-SINNAME/ravn-trio#41"}]}}'
+    ;;
+  "agent list")
+    echo '{"result":{"agents":[{"name":"","agent":"cursor","agent_status":"working","workspace_id":"w40","pane_id":"w40:p1"},{"agent":"cursor","agent_status":"idle","workspace_id":"w41","pane_id":"w41:p1"}]}}'
+    ;;
+  "pane list")
+    echo '{"result":{"panes":[]}}'
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$tmp/bin_sinname/herdr"
+json_sn="$(PATH="$tmp/bin_sinname:$PATH" "$aqui/pj-trio" fleet "$pj_sn" --json --no-gh)"
+jq -e '
+  (.[] | select(.clave == "ravn-trio-40") | .estado_real == "vivo" and .owner == "w40:p1")
+  and (.[] | select(.clave == "ravn-trio-41") | .estado_real == "vivo" and .owner == "w41:p1")
+' <<<"$json_sn" >/dev/null || fallo "agente vivo sin name clasificado como no vivo: $json_sn"
+
 echo "OK fleet"

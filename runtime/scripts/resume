@@ -342,10 +342,14 @@ resume_file="${trio_dir}/resume-${target_role}.md"
 # Construir args del agente destino preservando --repo (cwd miembro + --add-dir meta-repo)
 construir_args_relevo() {
     resume_agent_args=()
+    resume_prompt_prefix=""
     if [[ "$target_kind" == "cursor" ]]; then
         local rule_name="$target_role"
         [[ "$target_role" == "pm" ]] && rule_name="pm-trio"
-        resume_agent_args=(--yolo --trust --workspace "$work_dir" --add-dir "$project_dir" "$(trio_cursor_rule_ref "$rule_name") Lee y segui al pie de la letra las instrucciones de relevo del archivo ${resume_file}")
+        # Sin prompt posicional: herdr registra el name y el relevo va después
+        # con `agent prompt` (mismo arranque en 2 pasos que start y review).
+        resume_agent_args=(--yolo --trust --workspace "$work_dir" --add-dir "$project_dir")
+        resume_prompt_prefix="$(trio_cursor_rule_ref "$rule_name") "
     else
         resume_agent_args=(--agent "${target_role_upper}-${project_name}")
         if [[ -n "$repo_path" ]]; then
@@ -367,11 +371,12 @@ if [[ "$dry_run" -eq 1 ]]; then
     echo "[dry-run] Worktree: $wt_dir | cwd: $work_dir"
     echo "[dry-run] Escribir prompt de relevo en $resume_file"
     if [[ -n "$ws_id_fleet" ]]; then
-        echo "[dry-run] $local_herdr_prefix pane create/replace en workspace $ws_id_fleet (tab $target_role, pane $pane_title)"
+        echo "[dry-run] $local_herdr_prefix pane split <pane_viejo> --direction right --no-focus --cwd \"$work_dir\" + pane close <pane_viejo> en workspace $ws_id_fleet (tab $target_role, pane $pane_title; tab create si falta)"
     else
         echo "[dry-run] $local_herdr_prefix workspace create --cwd \"$work_dir\" --label \"$ws_label\" --no-focus"
     fi
     echo "[dry-run] $local_herdr_prefix agent start \"$agent_target\" --kind \"$target_kind\" --pane \"<pane_id>\" -- ${resume_agent_args[*]}"
+    echo "[dry-run] esperar listo + $local_herdr_prefix agent prompt \"$agent_target\" \"${resume_prompt_prefix}Lee y segui ... ${resume_file}\" + agent wait --until working"
     "$trio_status" --dry-run "${status_session_args[@]}" "$trio_dir" en-curso "$paso_actual" \
         --owner "$agent_target" --heartbeat "$(date --iso-8601=seconds)" --lease --worktree "$wt_dir" --note "relevo (${target_role_upper})"
     exit 0
@@ -396,10 +401,13 @@ if [[ -n "$ws_id" ]]; then
     target_tab="$(jq -r --arg lbl "$target_role" '.result.tabs[]? | select(.label == $lbl) | .tab_id' <<<"$tabs_json" | head -n 1)"
     if [[ -n "$target_tab" ]]; then
         old_pane="$(jq -r --arg t "$target_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' <<<"$panes_json" | head -n 1)"
-        new_pane_json="$(trio_herdr pane create --tab "$target_tab" --cwd "$work_dir")"
-        target_pane="$(jq -r '.result.pane.pane_id // .result.pane_id // empty' <<<"$new_pane_json" 2>/dev/null || true)"
-        if [[ -n "$target_pane" && -n "$old_pane" && "$target_pane" != "$old_pane" ]]; then
-            trio_herdr pane close "$old_pane" >/dev/null 2>&1 || true
+        # herdr 0.9.5 no crea panes sueltos en una tab: se parte el pane viejo y se cierra.
+        if [[ -n "$old_pane" ]]; then
+            new_pane_json="$(trio_herdr pane split "$old_pane" --direction right --no-focus --cwd "$work_dir")"
+            target_pane="$(jq -r '.result.pane.pane_id // empty' <<<"$new_pane_json" 2>/dev/null || true)"
+            if [[ -n "$target_pane" && "$target_pane" != "$old_pane" ]]; then
+                trio_herdr pane close "$old_pane" >/dev/null 2>&1 || true
+            fi
         fi
         [[ -n "$target_pane" ]] || target_pane="$old_pane"
     else
@@ -433,16 +441,22 @@ if ! start_out="$(trio_herdr agent start "$agent_target" --kind "$target_kind" -
     fi
 fi
 
-if [[ "$target_kind" == "agy" ]]; then
-    prompt_target="$agent_target"
-    if [[ -n "$target_pane" ]] && ! trio_herdr agent get "$agent_target" >/dev/null 2>&1; then
-        prompt_target="$target_pane"
+# Arranque en 2 pasos (agy y cursor): esperar listo → agent prompt → confirmar
+# con `agent wait --until working`.
+prompt_target="$agent_target"
+if [[ -n "$target_pane" ]] && ! trio_herdr agent get "$agent_target" >/dev/null 2>&1; then
+    prompt_target="$target_pane"
+fi
+if esperar_agente_listo "$agent_target" "$target_pane"; then
+    trio_herdr agent prompt "$prompt_target" "${resume_prompt_prefix}Lee y segui al pie de la letra las instrucciones de relevo del archivo ${resume_file}" >/dev/null
+    verify_ms=$(( ${TRIO_KICKOFF_VERIFY_SECS:-5} * 1000 ))
+    (( verify_ms > 0 )) || verify_ms=1
+    wait_out="$(trio_herdr agent wait "$prompt_target" --until working --timeout "$verify_ms" 2>/dev/null || true)"
+    if [[ "$(jq -r '.result.agent.agent_status // .result.agent_status // .result.status // empty' <<<"$wait_out" 2>/dev/null || true)" != working ]]; then
+        print_warn "${agent_target} no pasó a working tras el prompt de relevo; revisalo en ${target_pane} (prompt en ${resume_file})." >&2
     fi
-    if esperar_agente_listo "$agent_target" "$target_pane"; then
-        trio_herdr agent prompt "$prompt_target" "Lee y segui al pie de la letra las instrucciones de relevo del archivo ${resume_file}" >/dev/null
-    else
-        print_warn "${agent_target} no quedó listo a tiempo; el prompt quedó en ${resume_file}." >&2
-    fi
+else
+    print_warn "${agent_target} no quedó listo a tiempo; el prompt quedó en ${resume_file}." >&2
 fi
 
 "$trio_status" "${status_session_args[@]}" "$trio_dir" en-curso "$paso_actual" \

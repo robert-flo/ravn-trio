@@ -145,6 +145,50 @@ grep -q '^agent prompt w24:p1 Lee y segui al pie de la letra las instrucciones d
   || fallo "en timeout sin name debía hacer fallback a herdr agent prompt w24:p1"
 [[ -f "$pj/.trio/miembro-42/status.json" ]] || fallo "no escribió status.json tras fallback"
 
+# 2b. --kind cursor real: herdr agent start sin prompt posicional (name registrado)
+# y arranque en un segundo paso por herdr agent prompt al name del PM.
+cat > "$tmp/bin/cursor-agent" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$tmp/bin/cursor-agent"
+rm -rf "$pj/.trio/miembro-42"
+export STUB_DIR="$tmp/s2b"
+mkdir -p "$STUB_DIR"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --kind cursor "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+pm_start="$(grep '^agent start pm-miembro-42 --kind cursor' "$STUB_DIR/herdr_calls.log" || true)"
+[[ -n "$pm_start" ]] || fallo "cursor: PM no arrancó con herdr agent start: $(cat "$STUB_DIR/herdr_calls.log")"
+if grep -qE 'Lee y segui|\.cursor/rules/' <<<"$pm_start"; then
+  fallo "cursor: herdr agent start no debe llevar prompt posicional: $pm_start"
+fi
+grep -qF "agent prompt pm-miembro-42 @$pj/.cursor/rules/pm-trio-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $pj/.trio/miembro-42/kickoff.md" "$STUB_DIR/herdr_calls.log" \
+  || fallo "cursor: no envió el arranque vía herdr agent prompt al name: $(cat "$STUB_DIR/herdr_calls.log")"
+[[ -f "$pj/.trio/miembro-42/status.json" ]] || fallo "cursor: no escribió status.json tras el arranque"
+
+# 2c. --no-kickoff: materializa kickoff.md y status.json inicial, sin herdr agent prompt.
+rm -rf "$pj/.trio/miembro-42"
+export STUB_DIR="$tmp/s2c"
+mkdir -p "$STUB_DIR"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+[[ -s "$pj/.trio/miembro-42/kickoff.md" ]] || fallo "--no-kickoff no escribió kickoff.md"
+grep -q '{{' "$pj/.trio/miembro-42/kickoff.md" && fallo "--no-kickoff dejó placeholders en kickoff.md"
+jq -e '.estado == "en-curso" and .paso == "plan"' "$pj/.trio/miembro-42/status.json" >/dev/null \
+  || fallo "--no-kickoff no escribió status.json inicial"
+if grep -q '^agent prompt' "$STUB_DIR/herdr_calls.log"; then
+  fallo "--no-kickoff no debe enviar herdr agent prompt: $(cat "$STUB_DIR/herdr_calls.log")"
+fi
+grep -q '^agent start pm-miembro-42' "$STUB_DIR/herdr_calls.log" || fallo "--no-kickoff debía arrancar igual el PM"
+
+# 2d. --no-kickoff conserva un status.json preexistente.
+echo '{"ticket":"miembro-42","estado":"en-curso","paso":"wk","note":"previo"}' > "$pj/.trio/miembro-42/status.json"
+rm -f "$pj/.trio/miembro-42/kickoff.md"
+export STUB_DIR="$tmp/s2d"
+mkdir -p "$STUB_DIR"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+[[ -s "$pj/.trio/miembro-42/kickoff.md" ]] || fallo "--no-kickoff no reescribió kickoff.md con status.json previo"
+jq -e '.paso == "wk" and .note == "previo"' "$pj/.trio/miembro-42/status.json" >/dev/null \
+  || fallo "--no-kickoff pisó el status.json preexistente: $(cat "$pj/.trio/miembro-42/status.json")"
+
 # 3. watch y fleet: cuando el PM no aparece por name en herdr agent get, resuelven por workspace_id / pane_id.
 pj2="$tmp/HR-WATCH"
 git init -q "$pj2"
@@ -203,5 +247,9 @@ jq -e '.["ravn-trio-21"].pm_herdr_status == "idle" and .["ravn-trio-21"].pm_agen
 out_fleet="$(PATH="$tmp/bin_wf:/usr/bin:/bin" "$aqui/pj-trio" fleet "$pj2" --json)"
 jq -e '.[] | select(.clave == "ravn-trio-21") | .pm_herdr_status == "idle" and .workspace_id == "w24"' <<<"$out_fleet" >/dev/null \
   || fallo "fleet no resolvió PM sin name por workspace_id/pane_id: $out_fleet"
+# Hallazgo real (w1–w5, herdr 0.9.5): agente vivo sin name en el workspace => nunca muerto.
+# (timestamp viejo: el clasificador vivo puede marcar colgado, nunca muerto).
+jq -e '.[] | select(.clave == "ravn-trio-21") | .estado_real == "vivo" or .estado_real == "colgado"' <<<"$out_fleet" >/dev/null \
+  || fallo "fleet clasificó como no vivo un ticket con agente idle sin name en el workspace: $out_fleet"
 
 echo "OK pm name herdr"

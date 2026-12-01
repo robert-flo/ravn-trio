@@ -56,8 +56,16 @@ pj-trio [--dry-run] [--no-kickoff] [--print-kickoff] <proyecto> <ticket> [--repo
 - Proyecto meta ausente: si `<proyecto>` es un nombre (o `dueño/nombre`) que no está en las raíces, `pj-trio` avisa y clona **solo ese** meta-repo con try-clone (`PJ_TRIO_CLONE_CMD`, default `try exec --path {root} clone {url} | bash`, en la primera raíz de `$PJ_TRIO_ROOTS`; dueño `PJ_TRIO_OWNER`, default `robert-flo`) y sigue. En `--dry-run` solo muestra el comando; `PJ_TRIO_NO_CLONE=1` lo desactiva.
 - `--base <rama>`: Rama del spec cuando el ticket es un sub-issue (ADR 0006 de pj-template): el worktree del WK sale de `origin/<rama>` y su PR va contra `<rama>`. Sin `--base` (un trivial), sale de `origin/HEAD` y el PR va a la rama por defecto. Acepta `origin/<rama>`. Como la base termina en comandos que corre el PM, solo se aceptan letras, números, `.`, `_`, `/` y `-` (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`), además de `git check-ref-format --branch`. La rama tiene que existir en `origin` del miembro (ref exacta: `git ls-remote --exit-code origin refs/heads/<rama>`): si no existe, `pj-trio` falla antes de abrir los tabs.
 - `--dry-run`: Muestra los comandos y la topología sin aplicarlos.
-- `--no-kickoff`: No envía el prompt de arranque al PM.
+- `--no-kickoff`: Escribe `kickoff.md` y el `status.json` inicial (sin pisar uno existente), pero no envía el prompt de arranque al PM.
 - `--print-kickoff`: Imprime el prompt de arranque renderizado y sale (para pegarlo a mano).
+
+### Auditoría RV ad-hoc (`pj-trio review`)
+
+```bash
+pj-trio review <proyecto> <pr> --repo <miembro> [--kind cursor|agy] [--no-wait] [--keep-workspace]
+```
+
+Abre el workspace efímero `rv <proyecto>/<miembro>#<pr>` con un solo panel RV, le pasa un prompt temporal (fuera de `.trio/`: el Home Repo queda intacto) para auditar el PR en un worktree `rv/<pr>` (`ravn-wt create -N`) y publicar `APRUEBO <sha>` o `BLOQUEO`. Por defecto espera con `herdr agent wait` (working, luego idle/done/blocked), imprime el último veredicto del PR en GitHub y cierra el workspace. `--no-wait` sale tras entregar el prompt; `--keep-workspace` espera pero deja el workspace abierto.
 
 ### Disposición de Tabs (Topología)
 

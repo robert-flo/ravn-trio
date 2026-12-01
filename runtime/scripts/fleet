@@ -190,8 +190,15 @@ _fleet_inspeccionar_agente_herdr() {
 
   if [[ -z "$target" && -n "$ws_id" && -n "$ag_cache" ]]; then
     local ag_match
+    # Por name del rol; si herdr no registró el name (agente lanzado con prompt
+    # inline o a mano), por pane del workspace; y nunca se ignora un agente
+    # working/idle vivo en el workspace (evita el falso estado_real=muerto).
     ag_match="$(jq -c --arg ws "$ws_id" --arg r "$rol" '
-      [.result.agents[]? | select(.workspace_id == $ws and (((.name // "") | startswith($r + "-")) or ((.name // "") | startswith("os-"))))] | .[0] // empty
+      [.result.agents[]? | select(.workspace_id == $ws)] as $a
+      | ([$a[] | select(((.name // "") | startswith($r + "-")) or ((.name // "") | startswith("os-")))][0])
+        // ([$a[] | select((.name // "") == "")][0])
+        // ([$a[] | select((.agent_status // "") == "working" or (.agent_status // "") == "idle")][0])
+        // empty
     ' <<<"$ag_cache" 2>/dev/null || true)"
     if [[ -n "$ag_match" ]]; then
       target="$(jq -r '(if (.name // "") != "" then .name else (.pane_id // "") end)' <<<"$ag_match")"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
 # Close command module: cierra y elimina la sesión persistente herdr de un spec
-# tras verificar que el PR final está mergeado y el estado no es needs-roberto.
+# (o el workspace de un ticket --oneshot, que no tiene sesión) tras verificar
+# que el PR está mergeado y el estado no es needs-roberto.
 # shellcheck disable=SC2034,SC2154 # Globals are shared with runtime/lib/trio_project.sh.
 set -Eeuo pipefail
 
@@ -22,7 +23,9 @@ show_close_help() {
   Argumentos:
     <proyecto>        Ruta o nombre del proyecto meta (pj-* / HR-*).
                       Si se omite, se infiere el Home Repo del directorio actual.
-    <ticket>          Número o clave del spec (ej. 123 o ravn-trio-123).
+    <ticket>          Número o clave del spec o del ticket --oneshot (ej. 123 o ravn-trio-123).
+                      Spec: detiene y elimina su sesión herdr. Oneshot (status.json
+                      sin session): cierra su workspace.
 
   Opciones:
     --repo <miembro>  Repositorio miembro del proyecto (para resolver <miembro>-<ticket>).
@@ -121,18 +124,27 @@ estado="$(jq -r '.estado // ""' <<<"$raw_status")"
 session="$(jq -r '.session // ""' <<<"$raw_status")"
 pr_url="$(jq -r '.pr // ""' <<<"$raw_status")"
 
-if [[ "$estado" == "needs-roberto" ]]; then
-  print_error "el spec ${ticket_key} está en estado 'needs-roberto'; se conserva la sesión '${session:-<ninguna>}' viva." >&2
-  exit 1
+# Sin .session es un ticket --oneshot: se cierra su workspace (no hay sesión
+# dedicada). El label sale de la clave del handoff, como en fleet.
+ws_label_oneshot=""
+conserva="la sesión '${session}' viva"
+if [[ -z "$session" ]]; then
+  clave_oneshot="$(basename "$trio_dir")"
+  if [[ "$clave_oneshot" =~ ^(.+)-([0-9]+)$ ]]; then
+    ws_label_oneshot="trio ${project_name}/${BASH_REMATCH[1]}#${BASH_REMATCH[2]}"
+  else
+    ws_label_oneshot="trio ${project_name}#${clave_oneshot}"
+  fi
+  conserva="el workspace '${ws_label_oneshot}' abierto"
 fi
 
-if [[ -z "$session" ]]; then
-  print_error "el spec ${ticket_key} no tiene sesión herdr registrada en ${status_file}." >&2
+if [[ "$estado" == "needs-roberto" ]]; then
+  print_error "el ticket ${ticket_key} está en estado 'needs-roberto'; se conserva ${conserva}." >&2
   exit 1
 fi
 
 if [[ -z "$pr_url" ]]; then
-  print_error "el spec ${ticket_key} no tiene PR registrado en ${status_file}; se conserva la sesión '${session}' viva." >&2
+  print_error "el ticket ${ticket_key} no tiene PR registrado en ${status_file}; se conserva ${conserva}." >&2
   exit 1
 fi
 
@@ -144,7 +156,7 @@ fi
 pr_json=""
 if ! pr_json="$(gh pr view "$pr_url" --json state,mergedAt 2>&1)"; then
   print_error "no se pudo consultar el PR ${pr_url} en GitHub: ${pr_json%%$'\n'*}" >&2
-  print_info "Se conserva la sesión '${session}' viva." >&2
+  print_info "Se conserva ${conserva}." >&2
   exit 1
 fi
 
@@ -152,8 +164,31 @@ pr_state="$(jq -r '.state // ""' <<<"$pr_json" 2>/dev/null || true)"
 pr_merged_at="$(jq -r '.mergedAt // ""' <<<"$pr_json" 2>/dev/null || true)"
 
 if [[ "$pr_state" != "MERGED" || -z "$pr_merged_at" || "$pr_merged_at" == "null" ]]; then
-  print_error "el PR ${pr_url} está en estado '${pr_state:-desconocido}' (sin merge); se conserva la sesión '${session}' viva." >&2
+  print_error "el PR ${pr_url} está en estado '${pr_state:-desconocido}' (sin merge); se conserva ${conserva}." >&2
   exit 1
+fi
+
+if [[ -n "$ws_label_oneshot" ]]; then
+  if [[ "$dry_run" -eq 1 ]]; then
+    echo "[dry-run] herdr workspace close <workspace_id de \"${ws_label_oneshot}\">"
+    exit 0
+  fi
+  if ! command -v herdr >/dev/null 2>&1; then
+    print_error "el comando 'herdr' no está disponible en el PATH." >&2
+    exit 1
+  fi
+  ws_json="$(herdr workspace list 2>/dev/null || true)"
+  ws_id="$(jq -r --arg l "$ws_label_oneshot" '.result.workspaces[]? | select(.label == $l) | .workspace_id' <<<"$ws_json" 2>/dev/null | head -n1 || true)"
+  if [[ -z "$ws_id" ]]; then
+    print_info "No hay workspace abierto '${ws_label_oneshot}'; nada que cerrar (PR ${pr_url} mergeado)."
+    exit 0
+  fi
+  if ! close_out="$(herdr workspace close "$ws_id" 2>&1)"; then
+    print_error "no se pudo cerrar el workspace '${ws_label_oneshot}' (${ws_id}): ${close_out}" >&2
+    exit 1
+  fi
+  print_info "Workspace '${ws_label_oneshot}' (${ws_id}) cerrado (PR ${pr_url} mergeado, estado ${estado})."
+  exit 0
 fi
 
 if [[ "$dry_run" -eq 1 ]]; then
