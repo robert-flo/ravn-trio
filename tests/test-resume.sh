@@ -83,6 +83,9 @@ case "\${1:-} \${2:-}" in
       ready-agy)
         echo '{"result":{"agent":{"name":"wk-miembro-repo-230","agent_status":"idle","interactive_ready":true,"workspace_id":"w1","pane_id":"p2"}}}'
         ;;
+      ready-cursor)
+        echo '{"result":{"agent":{"agent":"cursor","name":"wk-miembro-repo-230","agent_status":"idle","interactive_ready":true,"workspace_id":"w1","pane_id":"p2_new"}}}'
+        ;;
       *)
         exit 1
         ;;
@@ -93,6 +96,9 @@ case "\${1:-} \${2:-}" in
       echo "Error 429: quota exceeded"
     elif [[ "\$mode" == "ready-agy" ]]; then
       echo ">"
+    elif [[ "\$mode" == "ready-cursor" ]]; then
+      # Pantalla real de cursor-agent en herdr 0.9.5: nunca una línea '>' sola.
+      printf '  Cursor Agent\n\n  → Plan, search, build anything\n'
     else
       echo "working..."
     fi
@@ -120,6 +126,13 @@ case "\${1:-} \${2:-}" in
     ;;
   "workspace create")
     echo '{"result":{"workspace":{"workspace_id":"w_new"},"tab":{"tab_id":"t_new"},"root_pane":{"pane_id":"p_new"}}}'
+    ;;
+  "agent wait")
+    if [[ "\$mode" == "ready-cursor" && " \$* " == *" --until working "* ]]; then
+      echo '{"result":{"agent":{"agent_status":"working"}}}'
+    else
+      echo '{"ok":true}'
+    fi
     ;;
   "pane close"|"pane rename"|"tab rename"|"agent start"|"agent prompt")
     echo '{"ok":true}'
@@ -161,6 +174,10 @@ write_status() {
 }
 EOF
 }
+
+# Las esperas de listo/working son reactivas; en los casos sin agente listo
+# vencen rápido para no alargar la prueba.
+export TRIO_READY_TIMEOUT=1 TRIO_READY_INTERVAL=0 TRIO_KICKOFF_VERIFY_SECS=1
 
 # 1. --help y alias r
 help_out="$("$aqui/pj-trio" resume --help)"
@@ -281,6 +298,43 @@ fi
 # ningún módulo del runtime vuelve a invocar `herdr pane create`.
 if grep -rnE 'pane create' "$aqui/runtime" "$aqui/pj-trio"; then
   fallo "el runtime todavía invoca 'pane create', inexistente en herdr 0.9.5"
+fi
+
+# 12. Relevo cursor en 2 pasos (hallazgo real en herdr 0.9.5: con el prompt
+# inline `agent start` tardó ~30 s y dejó "name": null). Ahora: agent start sin
+# prompt posicional → esperar_agente_listo → agent prompt → agent wait --until working.
+echo "muerto" > "$mode_file"
+write_status "$future_iso"
+: > "$herdr_log"
+mkdir -p "$tmp/bin_cursor"
+cat > "$tmp/bin_cursor/herdr" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-} \${2:-}" == "agent start" ]]; then
+  echo "ready-cursor" > "$mode_file"
+fi
+exec "$tmp/bin/herdr" "\$@"
+EOF
+chmod +x "$tmp/bin_cursor/herdr"
+PATH="$tmp/bin_cursor:$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk >/dev/null \
+  || fallo "relevo cursor en 2 pasos falló"
+start_line="$(grep '^agent start wk-miembro-repo-230 --kind cursor' "$herdr_log" || true)"
+[[ -n "$start_line" ]] || fallo "no arrancó cursor: $(cat "$herdr_log")"
+[[ "$start_line" == *"--yolo --trust --workspace $miembro --add-dir $pj" ]] \
+  || fallo "cursor no debe llevar prompt posicional en agent start: $start_line"
+[[ "$start_line" != *"Lee y segui"* ]] || fallo "agent start todavía lleva el prompt inline: $start_line"
+secuencia="$(grep -oE '^agent (start|wait|prompt)' "$herdr_log" | tr '\n' ',')"
+[[ "$secuencia" == "agent start,agent wait,agent prompt,agent wait," ]] \
+  || fallo "orden esperado start → wait listo → prompt → wait working; fue: $secuencia ($(cat "$herdr_log"))"
+grep -qE '^agent wait wk-miembro-repo-230 --until idle --until done --until blocked ' "$herdr_log" \
+  || fallo "no esperó a que cursor quede listo: $(cat "$herdr_log")"
+grep -qE '^agent prompt wk-miembro-repo-230 @[^ ]*\.cursor/rules/[^ ]+ Lee y segui al pie de la letra las instrucciones de relevo del archivo ' "$herdr_log" \
+  || fallo "el agent prompt de cursor no lleva la regla + relevo: $(grep '^agent prompt' "$herdr_log")"
+grep -qE '^agent wait wk-miembro-repo-230 --until working --timeout [0-9]+$' "$herdr_log" \
+  || fallo "no confirmó el arranque con agent wait --until working: $(cat "$herdr_log")"
+
+# 13. Aserción estática: construir_args_relevo ya no embebe el prompt para cursor.
+if sed -n '/^construir_args_relevo()/,/^}/p' "$aqui/runtime/scripts/resume" | grep -q 'Lee y segui'; then
+  fallo "construir_args_relevo todavía manda el prompt inline en agent start"
 fi
 
 echo "OK resume"
