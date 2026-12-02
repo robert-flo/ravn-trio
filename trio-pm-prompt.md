@@ -21,6 +21,7 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
 
 ## Flujo
 1. Leé el ticket con `gh issue view {{TICKET}} -R {{ISSUE_REPO}} --comments` y escribí {{TRIO_DIR}}/plan.md. Commit + push del meta-repo.
+   Si el ticket es un spec (etiqueta `spec` en `gh issue view {{TICKET}} -R {{ISSUE_REPO}} --json labels -q '.labels[].name'`, o trae sub-issues vinculados): corré `/codebase-design` UNA sola vez y dejá el diseño por escrito en plan.md, ANTES de despachar al WK (paso 3). En un trivial no corrés el diseño.
 2. Worktree NUEVO para este ticket, siempre, con ravn-wt (ADR 0027 de pj-template); nunca `git worktree add` a mano ni uno viejo aunque exista:
    `{{WT_PREP}} && ravn-wt create -r {{WT_RAIZ}} -B '{{BASE_REF}}' -b issue/{{TICKET}}-<slug> -p '' issue/{{TICKET}}-<slug>`
    Queda en {{WT_RAIZ}}/issue/{{TICKET}}-<slug>, en la rama issue/{{TICKET}}-<slug> (el bare vive en {{BARE_HOME}}). El clon {{MIEMBRO_DIR}} es para leer: nadie trabaja en él.
