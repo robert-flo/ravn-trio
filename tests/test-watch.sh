@@ -665,6 +665,11 @@ case "\${1:-} \${2:-}" in
   "agent read")
     if [[ "\$mode" == "quota" && "\${3:-}" == "wk-ravn-trio-31" ]]; then
       echo "Error 429: rate limit exceeded"
+    elif [[ "\$mode" == "agy-quota" && "\${3:-}" == "wk-ravn-trio-31" ]]; then
+      echo '⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
+      echo 'Resets in 3h56m30s.'
+    elif [[ "\$mode" == "agy-quota-sin-reset" && "\${3:-}" == "wk-ravn-trio-31" ]]; then
+      echo '⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
     else
       echo "working normally"
     fi
@@ -735,6 +740,49 @@ EOF
 out_quota_txt="$(PATH="$tmp/bin_sess:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --snapshot "$snap_sess")"
 grep -q 'real=sin-cuota' <<<"$out_quota_txt" || fallo "falta real=sin-cuota en salida legible: $out_quota_txt"
 grep -q 'estado_real: vivo -> sin-cuota' <<<"$out_quota_txt" || fallo "falta transición estado_real en salida legible: $out_quota_txt"
+
+# 12a-bis. Texto literal de agy (#92): sin-cuota con el tiempo de reinicio en el aviso.
+snap_agy="$tmp/snap_agy.json"
+escribir_snap_agy() {
+  cat > "$snap_agy" <<EOF
+{
+  "ravn-trio-31": {
+    "clave": "ravn-trio-31",
+    "ticket": "ravn-trio-31",
+    "estado": "en-curso",
+    "estado_real": "vivo",
+    "paso": "wk",
+    "pm_agent": "pm-ravn-trio-31",
+    "pm_herdr_status": "idle",
+    "session": "spec-231",
+    "pr": "",
+    "head": "",
+    "merge_danger": "",
+    "timestamp": "$now_iso"
+  }
+}
+EOF
+}
+echo "agy-quota" > "$sess_herdr_mode"
+escribir_snap_agy
+out_agy="$(PATH="$tmp/bin_sess:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --snapshot "$snap_agy" --json)"
+jq -e '.status == "changed" and .events[0].tipo == "estado_real" and .events[0].estado_real == "sin-cuota" and .events[0].quota_resets_in == "3h56m30s"' <<<"$out_agy" >/dev/null \
+  || fallo "cuota literal de agy debía dar sin-cuota con quota_resets_in en --json: $out_agy"
+escribir_snap_agy
+out_agy_txt="$(PATH="$tmp/bin_sess:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --snapshot "$snap_agy")"
+grep -q 'estado_real: vivo -> sin-cuota' <<<"$out_agy_txt" || fallo "falta transición a sin-cuota en la salida legible: $out_agy_txt"
+grep -q 'reinicia en 3h56m30s' <<<"$out_agy_txt" || fallo "el aviso legible de sin-cuota debía incluir 'reinicia en 3h56m30s': $out_agy_txt"
+# Sin «Resets in»: el campo queda vacío y el aviso no falla ni lo menciona.
+echo "agy-quota-sin-reset" > "$sess_herdr_mode"
+escribir_snap_agy
+out_agy_nr="$(PATH="$tmp/bin_sess:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --snapshot "$snap_agy" --json)"
+jq -e '.events[0].estado_real == "sin-cuota" and .events[0].quota_resets_in == ""' <<<"$out_agy_nr" >/dev/null \
+  || fallo "sin Resets in debía dar sin-cuota con quota_resets_in vacío: $out_agy_nr"
+escribir_snap_agy
+out_agy_nr_txt="$(PATH="$tmp/bin_sess:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --snapshot "$snap_agy")"
+grep -q 'reinicia en' <<<"$out_agy_nr_txt" && fallo "sin Resets in el aviso no debía mencionar reinicio: $out_agy_nr_txt"
+grep -q 'real=sin-cuota' <<<"$out_agy_nr_txt" || fallo "sin Resets in debía seguir avisando sin-cuota: $out_agy_nr_txt"
+echo "quota" > "$sess_herdr_mode"
 
 # 12b. Transición vivo -> colgado
 echo "ok" > "$sess_herdr_mode"

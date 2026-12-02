@@ -323,6 +323,84 @@ tabla_real="$(PATH="$tmp/bin_herdr_real:$PATH" "$aqui/pj-trio" fleet "$pj_real")
 grep -q 'sin-cuota' <<<"$tabla_real" || fallo "tabla no muestra estado_real sin-cuota: $tabla_real"
 grep -q 'commits' <<<"$tabla_real" || fallo "tabla no muestra step commits: $tabla_real"
 
+# 10b. Cuota de agy (texto literal) y agente dueño del paso en --json (#92).
+cuota_agy_1='⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
+cuota_agy_2='Resets in 3h56m30s.'
+pj_agy="$tmp/HR-AGY"
+mkdir -p "$pj_agy/.trio"/ravn-trio-{40,41,42,43,44}
+git init -q "$pj_agy"
+echo 'proyecto: HR-AGY' > "$pj_agy/proyecto.yml"
+for n in 40 41 42 43 44; do
+  paso=wk; hb="$now_iso"
+  [[ "$n" == 41 ]] && hb="$old_iso"
+  [[ "$n" == 43 ]] && paso=rv
+  cat > "$pj_agy/.trio/ravn-trio-$n/status.json" <<EOF
+{"ticket":"ravn-trio-$n","estado":"en-curso","paso":"$paso","owner":"$paso-ravn-trio-$n","heartbeat_at":"$hb","timestamp":"$hb"}
+EOF
+done
+
+mkdir -p "$tmp/bin_herdr_agy"
+cat > "$tmp/bin_herdr_agy/herdr" <<EOF
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "workspace list")
+    echo '{"result":{"workspaces":[{"workspace_id":"w40","label":"trio HR-AGY/ravn-trio#40"},{"workspace_id":"w41","label":"trio HR-AGY/ravn-trio#41"},{"workspace_id":"w42","label":"trio HR-AGY/ravn-trio#42"},{"workspace_id":"w43","label":"trio HR-AGY/ravn-trio#43"},{"workspace_id":"w44","label":"trio HR-AGY/ravn-trio#44"}]}}'
+    ;;
+  "agent list")
+    echo '{"result":{"agents":[]}}'
+    ;;
+  "agent get")
+    case "\${3:-}" in
+      pm-ravn-trio-*) echo '{"result":{"agent":{"name":"'"\${3:-}"'","agent_status":"done","workspace_id":"w40"}}}' ;;
+      wk-ravn-trio-4[0-2]) echo '{"result":{"agent":{"name":"'"\${3:-}"'","agent_status":"working","workspace_id":"w40"}}}' ;;
+      wk-ravn-trio-44) echo '{"result":{"agent":{"name":"wk-ravn-trio-44","agent_status":"idle","workspace_id":"w44"}}}' ;;
+      rv-ravn-trio-43) echo '{"result":{"agent":{"name":"rv-ravn-trio-43","agent_status":"idle","workspace_id":"w43"}}}' ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  "agent read")
+    case "\${3:-}" in
+      wk-ravn-trio-40|wk-ravn-trio-41) printf '%s\n%s\n' '$cuota_agy_1' '$cuota_agy_2' ;;
+      wk-ravn-trio-42) printf '%s\n' '⚠ INDIVIDUAL QUOTA REACHED. Please upgrade your subscription.' ;;
+      *) echo "working normally..." ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin_herdr_agy/herdr"
+
+json_agy="$(PATH="$tmp/bin_herdr_agy:$PATH" "$aqui/pj-trio" fleet "$pj_agy" --json --no-gh)"
+# Campos nuevos: estado herdr y nombre del agente dueño del paso.
+jq -e '
+  (.[] | select(.clave == "ravn-trio-43") |
+    .active_agent_target == "rv-ravn-trio-43" and .active_herdr_status == "idle" and .pm_herdr_status == "done" and .estado_real == "vivo")
+  and
+  (.[] | select(.clave == "ravn-trio-44") |
+    .active_agent_target == "wk-ravn-trio-44" and .active_herdr_status == "idle" and .pm_herdr_status == "done")
+' <<<"$json_agy" >/dev/null || fallo "faltan active_agent_target/active_herdr_status en --json: $json_agy"
+# Los campos existentes siguen ahí.
+jq -e 'all(.[]; has("clave") and has("ticket") and has("estado") and has("estado_real") and has("paso") and has("step") and has("owner") and has("pm_agent") and has("pm_herdr_status") and has("workspace_id") and has("session") and has("heartbeat_at") and has("note") and has("worktree") and has("branch") and has("last_commit") and has("pr") and has("head") and has("merge_danger") and has("timestamp"))' <<<"$json_agy" >/dev/null \
+  || fallo "--json perdió campos existentes: $json_agy"
+# Cuota de agy: sin-cuota con latido fresco (40) o vencido (41); Resets in opcional (42 sin él).
+jq -e '
+  (.[] | select(.clave == "ravn-trio-40") | .estado_real == "sin-cuota" and .quota_resets_in == "3h56m30s")
+  and
+  (.[] | select(.clave == "ravn-trio-41") | .estado_real == "sin-cuota" and .quota_resets_in == "3h56m30s")
+  and
+  (.[] | select(.clave == "ravn-trio-42") | .estado_real == "sin-cuota" and .quota_resets_in == "")
+  and
+  (.[] | select(.clave == "ravn-trio-43" or .clave == "ravn-trio-44") | .quota_resets_in == "")
+' <<<"$json_agy" >/dev/null || fallo "cuota de agy no da sin-cuota / quota_resets_in en --json: $json_agy"
+
+# El patrón de agy se aplica siempre aunque el trio.conf del usuario pise TRIO_QUOTA_PATTERNS.
+conf_propio="$tmp/trio-propio.conf"
+printf 'TRIO_QUOTA_PATTERNS="mi-cuota-propia"\n' > "$conf_propio"
+json_agy_conf="$(PJ_TRIO_CONFIG="$conf_propio" PATH="$tmp/bin_herdr_agy:$PATH" "$aqui/pj-trio" fleet "$pj_agy" --json --no-gh)"
+jq -e '(.[] | select(.clave == "ravn-trio-40") | .estado_real == "sin-cuota" and .quota_resets_in == "3h56m30s")
+  and (.[] | select(.clave == "ravn-trio-43") | .estado_real == "vivo")' <<<"$json_agy_conf" >/dev/null \
+  || fallo "con TRIO_QUOTA_PATTERNS propio el patrón de agy debía seguir aplicando: $json_agy_conf"
+
 # 11. Cruce GitHub (gh): pr-abierto, en-review, mergeado -> terminado, y --no-gh / hecho omiten gh.
 pj_gh="$tmp/HR-GH"
 mkdir -p \

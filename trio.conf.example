@@ -28,4 +28,6 @@ TRIO_STALE_MINUTES="15"
 TRIO_LEASE_MINUTES="15"
 
 # Patrones ERE (case-insensitive) en la salida del panel para detectar sin-cuota.
-TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota"
+# El mensaje de agy («Individual quota reached») se reconoce siempre, aunque
+# acá pises la lista.
+TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota|individual quota reached"
