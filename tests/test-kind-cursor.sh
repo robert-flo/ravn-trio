@@ -25,8 +25,8 @@ grep -q -- '--yolo --trust --workspace "'"$tmp"'/miembro" --add-dir "'"$tmp"'/HR
     || fallo "PM sin flags esperados: $pm_line"
 # Arranque en 2 pasos (igual que agy): sin prompt posicional para que herdr
 # registre el name; el arranque va después por herdr agent prompt.
-if grep -q '.cursor/rules/' <<<"$pm_line"; then
-    fallo "PM no debe llevar prompt posicional al arranque: $pm_line"
+if grep -qE '(\.cursor/rules/|--dangerously-skip-permissions)' <<<"$pm_line"; then
+    fallo "PM cursor no debe llevar prompt posicional ni flags de agy: $pm_line"
 fi
 grep -qF "herdr agent prompt \"pm-miembro-89\" \"@$tmp/HR-DEMO/.cursor/rules/pm-trio-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md\"" <<<"$out" \
     || fallo "PM sin arranque vía herdr agent prompt con pm-trio-hr-demo.mdc + kickoff: $out"
@@ -37,8 +37,8 @@ for rol in wk rv; do
     grep -q -- '--kind "cursor"' <<<"$rline" || fallo "$rol sin --kind cursor: $rline"
     grep -q -- '--yolo --trust --workspace "'"$tmp"'/miembro" --add-dir "'"$tmp"'/HR-DEMO"' <<<"$rline" \
         || fallo "$rol sin flags esperados: $rline"
-    if grep -q '.cursor/rules/' <<<"$rline"; then
-        fallo "$rol no debe llevar prompt posicional al arranque: $rline"
+    if grep -qE '(\.cursor/rules/|--dangerously-skip-permissions)' <<<"$rline"; then
+        fallo "$rol cursor no debe llevar prompt posicional ni flags de agy: $rline"
     fi
 done
 
@@ -51,8 +51,8 @@ os_line="$(grep 'herdr agent start "os-miembro-89"' <<<"$out_os" || true)"
 grep -q -- '--kind "cursor"' <<<"$os_line" || fallo "OS sin --kind cursor: $os_line"
 grep -q -- '--yolo --trust --workspace "'"$tmp"'/miembro" --add-dir "'"$tmp"'/HR-DEMO"' <<<"$os_line" \
     || fallo "OS sin flags esperados: $os_line"
-if grep -q '.cursor/rules/' <<<"$os_line"; then
-    fallo "OS no debe llevar prompt posicional al arranque: $os_line"
+if grep -qE '(\.cursor/rules/|--dangerously-skip-permissions)' <<<"$os_line"; then
+    fallo "OS cursor no debe llevar prompt posicional ni flags de agy: $os_line"
 fi
 grep -qF "herdr agent prompt \"os-miembro-89\" \"@$tmp/HR-DEMO/.cursor/rules/os-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md\"" <<<"$out_os" \
     || fallo "OS sin arranque vía herdr agent prompt con os-hr-demo.mdc + kickoff: $out_os"
@@ -62,7 +62,10 @@ out_agy="$("$aqui/pj-trio" --dry-run --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/m
 out_def="$(PJ_TRIO_KIND=cursor "$aqui/pj-trio" --dry-run "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
 for o in "$out_agy" "$out_def"; do
     grep -q "Kinds: PM='agy' WK='agy' RV='agy'" <<<"$o" || fallo "regresión en Kinds agy"
-    grep -q -- '--agent "PM-HR-DEMO"' <<<"$o" || fallo "regresión en --agent PM-HR-DEMO"
+    for rol_u in PM WK RV; do
+        grep -q -- "--dangerously-skip-permissions --agent \"${rol_u}-HR-DEMO\"" <<<"$o" \
+            || fallo "regresión en --dangerously-skip-permissions --agent ${rol_u}-HR-DEMO: $o"
+    done
     if grep -qE -- 'herdr agent start .*(--yolo|--trust|--workspace)' <<<"$o"; then
         fallo "agy no debe imprimir flags de cursor"
     fi

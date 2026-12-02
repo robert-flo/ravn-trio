@@ -265,8 +265,8 @@ chmod +x "$tmp/bin_agy/herdr"
 PATH="$tmp/bin_agy:$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind agy --role wk >/dev/null
 grep -qF -- 'workspace create --cwd '"$miembro" "$herdr_log" \
   || fallo "no creó workspace cuando faltaba: $(cat "$herdr_log")"
-grep -qF -- 'agent start wk-miembro-repo-230 --kind agy --pane p_new -- --agent WK-HR-DEMO --add-dir '"$pj" "$herdr_log" \
-  || fallo "no arrancó agy con --agent y --add-dir: $(cat "$herdr_log")"
+grep -qF -- 'agent start wk-miembro-repo-230 --kind agy --pane p_new -- --dangerously-skip-permissions --agent WK-HR-DEMO --add-dir '"$pj" "$herdr_log" \
+  || fallo "no arrancó agy con --dangerously-skip-permissions, --agent y --add-dir: $(cat "$herdr_log")"
 grep -qF -- 'agent prompt wk-miembro-repo-230' "$herdr_log" \
   || fallo "no envió prompt de relevo a agy: $(cat "$herdr_log")"
 
@@ -293,6 +293,12 @@ grep -qF -- 'pane split' <<<"$dry_out" || fallo "--dry-run no anuncia pane split
 if grep -qF -- 'pane create' <<<"$dry_out"; then
   fallo "--dry-run todavía anuncia pane create: $dry_out"
 fi
+if grep -qF -- '--dangerously-skip-permissions' <<<"$dry_out"; then
+  fallo "--dry-run --kind cursor no debe incluir --dangerously-skip-permissions: $dry_out"
+fi
+dry_agy="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind agy --role wk --dry-run)"
+grep -qF -- '--kind "agy" --pane "<pane_id>" -- --dangerously-skip-permissions --agent WK-HR-DEMO --add-dir '"$pj" <<<"$dry_agy" \
+  || fallo "--dry-run --kind agy no incluye --dangerously-skip-permissions: $dry_agy"
 
 # 11. Aserción estática (hallazgo real en herdr 0.9.5: pane create sale con exit 2):
 # ningún módulo del runtime vuelve a invocar `herdr pane create`.
@@ -322,6 +328,7 @@ start_line="$(grep '^agent start wk-miembro-repo-230 --kind cursor' "$herdr_log"
 [[ "$start_line" == *"--yolo --trust --workspace $miembro --add-dir $pj" ]] \
   || fallo "cursor no debe llevar prompt posicional en agent start: $start_line"
 [[ "$start_line" != *"Lee y segui"* ]] || fallo "agent start todavía lleva el prompt inline: $start_line"
+[[ "$start_line" != *"--dangerously-skip-permissions"* ]] || fallo "cursor no debe llevar --dangerously-skip-permissions: $start_line"
 secuencia="$(grep -oE '^agent (start|wait|prompt)' "$herdr_log" | tr '\n' ',')"
 [[ "$secuencia" == "agent start,agent wait,agent prompt,agent wait," ]] \
   || fallo "orden esperado start → wait listo → prompt → wait working; fue: $secuencia ($(cat "$herdr_log"))"

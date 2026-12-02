@@ -15,6 +15,7 @@ fallo() { echo "FALLO: $*" >&2; exit 1; }
 
 out="$("$aqui/pj-trio" --dry-run "$tmp/pj-demo" 42 --repo "$tmp/miembro" 2>&1)"
 grep -q 'herdr agent start "pm-miembro-42"' <<<"$out" || fallo "nombre de agente por proyecto y ticket"
+grep -q -- '--dangerously-skip-permissions --agent "PM-pj-demo"' <<<"$out" || fallo "PM con agy debe incluir --dangerously-skip-permissions"
 if grep -q -- 'herdr agent start "pm-miembro-42".* -i ' <<<"$out"; then
     fallo "PM con agy no debe llevar -i al arrancar"
 fi

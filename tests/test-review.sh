@@ -92,8 +92,8 @@ grep -qF "workspace create --cwd $miembro --label rv HR-DEMO/miembro-repo#77 --n
 grep -qF 'pane rename w9:p1 RV-77' "$log" || fallo "el único panel no se llama RV-77: $(cat "$log")"
 [[ "$(grep -c '^tab create' "$log")" -eq 0 ]] || fallo "el workspace efímero debe tener un solo panel RV"
 start_line="$(grep '^agent start ' "$log" || true)"
-grep -qE '^agent start rv-miembro-repo-pr77 --kind agy --pane w9:p1 -- --agent RV-HR-DEMO --add-dir '"$pj"'$' <<<"$start_line" \
-  || fallo "arranque agy inesperado (sin prompt posicional): $start_line"
+grep -qE '^agent start rv-miembro-repo-pr77 --kind agy --pane w9:p1 -- --dangerously-skip-permissions --agent RV-HR-DEMO --add-dir '"$pj"'$' <<<"$start_line" \
+  || fallo "arranque agy inesperado (sin --dangerously-skip-permissions o con prompt posicional): $start_line"
 prompt_line="$(grep '^agent prompt ' "$log" || true)"
 [[ -n "$prompt_line" ]] || fallo "no entregó el prompt con herdr agent prompt: $(cat "$log")"
 prompt_file="$(sed -nE 's/.*instrucciones de auditoría del archivo ([^ ]+).*/\1/p' <<<"$prompt_line")"
