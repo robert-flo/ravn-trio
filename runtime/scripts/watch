@@ -175,6 +175,9 @@ marcar_detenidos() {
   jq -S -n --argjson prev "$prev_json" --argjson curr "$curr_json" --argjson n "$ciclos" '
     $curr | with_entries(
       .key as $k | ($prev[$k] // null) as $p | .value as $c
+      # Con paso wk/rv/os y active_herdr_status="unavailable" no se cae al estado del
+      # PM a propósito: fleet ya marca al agente del paso «muerto», y usar el del PM
+      # (done/idle esperando a su WK) escondería ese freno. (#98)
       | (if ($c.paso == "wk" or $c.paso == "rv" or $c.paso == "os") and (($c.active_herdr_status // "") != "")
          then $c.active_herdr_status else $c.pm_herdr_status end) as $st
       | ($st == "idle" or $st == "done") as $idle
