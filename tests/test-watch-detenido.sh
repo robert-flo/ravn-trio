@@ -136,7 +136,9 @@ case "\${1:-} \${2:-}" in
     echo "{\"result\":{\"agent\":{\"name\":\"\${3:-}\",\"agent_status\":\"\$st\",\"workspace_id\":\"w50\",\"pane_id\":\"w50:p1\"}}}"
     ;;
   "agent read")
-    if [[ -f "$tmp/panel_cuota" && "\${3:-}" != pm-* ]]; then
+    if [[ "\${3:-}" == pm-* ]]; then
+      echo "cola del PM"
+    elif [[ -f "$tmp/panel_cuota" ]]; then
       printf '%s\n%s\n' '$cuota_agy_1' '$cuota_agy_2'
     else
       for i in \$(seq 1 30); do echo "linea \$i del panel"; done
@@ -182,6 +184,8 @@ correr_paso wk "working done done done done done" "working working working worki
 correr_paso wk "working working working working working" "working idle idle idle idle" 30
 [[ "$rc" -eq 0 ]] || fallo "WK idle real debía dar detenido (rc=$rc): $out"
 jq -e '.events[0].estado_real == "detenido"' <<<"$out" >/dev/null || fallo "WK idle real: evento detenido ausente: $out"
+jq -e '(.events[0].tail | contains("linea 30 del panel")) and (.events[0].tail | contains("cola del PM") | not)' <<<"$out" >/dev/null \
+  || fallo "detenido del WK debía traer la cola del WK, no la del PM: $out"
 [[ "$(cat "$tmp/ciclo")" -eq 3 ]] || fallo "WK idle: detenido debía salir en el ciclo 3, salió en $(cat "$tmp/ciclo")"
 
 # 8. Paso rv: decide el RV, no el PM.
@@ -209,6 +213,8 @@ for hb in "" "2020-01-01T00:00:00-06:00"; do
   [[ "$rc" -eq 0 ]] || fallo "cuota de agy debía despertar a watch (hb='$hb', rc=$rc): $out"
   jq -e '.events[0].estado_real == "sin-cuota" and .events[0].quota_resets_in == "3h56m30s"' <<<"$out" >/dev/null \
     || fallo "cuota de agy debía dar evento sin-cuota con quota_resets_in (hb='$hb'): $out"
+  jq -e '(.events[0].tail | contains("Individual quota reached")) and (.events[0].tail | contains("cola del PM") | not)' <<<"$out" >/dev/null \
+    || fallo "sin-cuota debía traer la cola del agente con la cuota (hb='$hb'): $out"
   jq -e 'any(.events[]; .estado_real == "detenido") | not' <<<"$out" >/dev/null || fallo "sin-cuota no debía convivir con detenido: $out"
   grep -qF 'pj-trio watch: ravn-trio-50 (sin-cuota)' "$tmp/notif.log" || fallo "no notificó sin-cuota: $(cat "$tmp/notif.log" 2>/dev/null)"
   grep -qF '3h56m30s' "$tmp/notif.log" || fallo "la notificación de sin-cuota debía incluir el tiempo de reinicio: $(cat "$tmp/notif.log" 2>/dev/null)"

@@ -147,6 +147,7 @@ collect_snapshot() {
         owner: ($it.owner // ""),
         pm_agent: ($it.pm_agent // ""),
         pm_herdr_status: ($it.pm_herdr_status // ""),
+        active_agent_target: ($it.active_agent_target // ""),
         active_herdr_status: ($it.active_herdr_status // ""),
         quota_resets_in: ($it.quota_resets_in // ""),
         workspace_id: ($it.workspace_id // ""),
@@ -243,6 +244,7 @@ diff_snapshots() {
           quota_resets_in: ($c.quota_resets_in // ""),
           paso: $c.paso,
           pm_agent: $c.pm_agent,
+          active_agent_target: ($c.active_agent_target // ""),
           pm_herdr_status: $c.pm_herdr_status,
           session: ($c.session // ""),
           prev_estado: ($p.estado // ""),
@@ -308,7 +310,7 @@ write_snapshot() {
 enrich_and_emit() {
   local events_json="$1"
   local enriched="[]"
-  local count i ev estado estado_real pm_status pm_agent ev_session tail_out
+  local count i ev estado estado_real pm_status pm_agent tail_agent ev_session tail_out
 
   count="$(jq 'length' <<<"$events_json")"
   for (( i = 0; i < count; i++ )); do
@@ -317,20 +319,25 @@ enrich_and_emit() {
     estado_real="$(jq -r '.estado_real // ""' <<<"$ev")"
     pm_status="$(jq -r '.pm_herdr_status // ""' <<<"$ev")"
     pm_agent="$(jq -r '.pm_agent // ""' <<<"$ev")"
+    # En detenido y sin-cuota el sujeto es el agente que tiene el paso: su cola, no la del PM.
+    tail_agent="$pm_agent"
+    if [[ "$estado_real" == "detenido" || "$estado_real" == "sin-cuota" ]]; then
+      tail_agent="$(jq -r --arg pm "$pm_agent" '(.active_agent_target // "") | if . == "" then $pm else . end' <<<"$ev")"
+    fi
     ev_session="$(jq -r '.session // ""' <<<"$ev")"
     tail_out=""
 
     if [[ "$estado_real" == "detenido" ]]; then
-      if [[ -n "$pm_agent" ]] && command -v herdr >/dev/null 2>&1; then
-        tail_out="$(trio_herdr_cmd "$ev_session" agent read "$pm_agent" 2>/dev/null | tail -n 20 || true)"
+      if [[ -n "$tail_agent" ]] && command -v herdr >/dev/null 2>&1; then
+        tail_out="$(trio_herdr_cmd "$ev_session" agent read "$tail_agent" 2>/dev/null | tail -n 20 || true)"
       fi
     elif [[ "$estado" == "needs-roberto" || "$estado" == "blocked" || "$pm_status" == "blocked" || "$pm_status" == "unknown" || "$estado_real" == "sin-cuota" || "$estado_real" == "colgado" || "$estado_real" == "muerto" || "$estado_real" == "trabado" ]]; then
-      if [[ -n "$pm_agent" ]] && command -v herdr >/dev/null 2>&1; then
-        tail_out="$(trio_herdr_cmd "$ev_session" agent read "$pm_agent" 2>/dev/null | tail -n 25 || true)"
+      if [[ -n "$tail_agent" ]] && command -v herdr >/dev/null 2>&1; then
+        tail_out="$(trio_herdr_cmd "$ev_session" agent read "$tail_agent" 2>/dev/null | tail -n 25 || true)"
       fi
     fi
 
-    ev="$(jq -n --argjson ev "$ev" --arg tail "$tail_out" '$ev + {tail: $tail}')"
+    ev="$(jq -n --argjson ev "$ev" --arg tail "$tail_out" --arg tail_agent "$tail_agent" '$ev + {tail: $tail, tail_agent: $tail_agent}')"
     enriched="$(jq -n --argjson arr "$enriched" --argjson ev "$ev" '$arr + [$ev]')"
   done
 
@@ -349,7 +356,7 @@ enrich_and_emit() {
     estado_real="$(jq -r '.estado_real // ""' <<<"$ev")"
     paso="$(jq -r '.paso' <<<"$ev")"
     pm_status="$(jq -r '.pm_herdr_status' <<<"$ev")"
-    pm_agent="$(jq -r '.pm_agent' <<<"$ev")"
+    tail_agent="$(jq -r '.tail_agent' <<<"$ev")"
     prev_estado="$(jq -r '.prev_estado' <<<"$ev")"
     prev_estado_real="$(jq -r '.prev_estado_real // ""' <<<"$ev")"
     prev_paso="$(jq -r '.prev_paso' <<<"$ev")"
@@ -372,7 +379,7 @@ enrich_and_emit() {
       printf '    pm: %s -> %s\n' "${prev_pm:--}" "${pm_status:--}"
     fi
     if [[ -n "$tail_out" ]]; then
-      printf '    --- últimas líneas de %s ---\n' "$pm_agent"
+      printf '    --- últimas líneas de %s ---\n' "$tail_agent"
       while IFS= read -r line; do
         printf '    %s\n' "$line"
       done <<<"$tail_out"
