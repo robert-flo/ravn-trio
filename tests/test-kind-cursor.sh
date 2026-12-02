@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Los patrones literales con backticks del prompt van entre comillas simples a propósito.
+# shellcheck disable=SC2016
 # Pruebas de --kind <agy|cursor> en pj-trio (start, --oneshot, --dry-run, --print-kickoff).
 set -euo pipefail
 
@@ -56,6 +58,31 @@ if grep -qE '(\.cursor/rules/|--dangerously-skip-permissions)' <<<"$os_line"; th
 fi
 grep -qF "herdr agent prompt \"os-miembro-89\" \"@$tmp/HR-DEMO/.cursor/rules/os-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $tmp/HR-DEMO/.trio/miembro-89/kickoff.md\"" <<<"$out_os" \
     || fallo "OS sin arranque vía herdr agent prompt con os-hr-demo.mdc + kickoff: $out_os"
+
+# 2b. Kickoff de OS con --kind cursor: mismo prompt quirúrgico que en agy.
+K="$("$aqui/pj-trio" --print-kickoff --oneshot --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
+grep -q '{{' <<<"$K" && fallo "quedan placeholders en kickoff OS cursor"
+grep -q "agente oneshot (OS)" <<<"$K" || fallo "kickoff cursor --oneshot no es el prompt de OS"
+grep -q "Door: two-way" <<<"$K" || fallo "kickoff OS cursor sin Door: two-way"
+grep -q "Blast Radius: Low" <<<"$K" || fallo "kickoff OS cursor sin Blast Radius: Low"
+grep -q "herdr workspace close" <<<"$K" && fallo "kickoff OS cursor cierra su workspace"
+grep -q "branch -D issue/89-" <<<"$K" || fallo "kickoff OS cursor no borra la rama local"
+K2="$("$aqui/pj-trio" kickoff --oneshot --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
+[[ "$K" == "$K2" ]] || fallo "kickoff --oneshot --kind cursor no coincide con --print-kickoff"
+
+# HR-CLAVIS / ravn-trio#88: OS quirúrgico, sin tdd ni /code-review ni subagentes.
+if grep -qE 'Corré la skill `code-review`|`code-review` limpio|pasar code-review|y `tdd` si aplica|Prueba real' <<<"$K"; then
+    fallo "el prompt de OS todavía instruye tdd, code-review o Prueba real"
+fi
+grep -q 'no uses subagentes de ningún tipo, no corras `/code-review` ni `tdd`' <<<"$K" || fallo "el prompt de OS no prohíbe subagentes, /code-review ni tdd"
+grep -q 'target liviano del `Makefile`' <<<"$K" || fallo "falta nivel 1 de validación (Makefile)"
+grep -q 'comando de verificación declarado en el ticket o en el onboarding' <<<"$K" || fallo "falta nivel 2 de validación (ticket/onboarding)"
+grep -qE 'verificación mínima .*reportala en `## Evidence`' <<<"$K" || fallo "falta nivel 3 de validación reportado en ## Evidence"
+grep -q 'ravn-wt create' <<<"$K" || fallo "falta worktree con ravn-wt"
+grep -q 'sin trailers `Co-authored-by`' <<<"$K" || fallo "falta identidad git sin trailers"
+grep -q 'needs-roberto' <<<"$K" || fallo "falta escalado a needs-roberto"
+grep -q 'gh pr checks' <<<"$K" || fallo "falta espera de CI"
+grep -q 'Nunca uses `push --force` ni `gh pr merge --admin`' <<<"$K" || fallo "falta prohibición de --force/--admin"
 
 # 3. --kind agy explícito y default sin --kind (contrato agy intacto, incluso con PJ_TRIO_KIND=cursor)
 out_agy="$("$aqui/pj-trio" --dry-run --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
