@@ -260,7 +260,8 @@ EOF
 if PATH="$tmp/bin_c:/usr/bin:/bin" "$aqui/pj-trio" close "$pj4" ravn-trio-70 >/dev/null 2>&1; then
   fallo "el dúo con PR abierto debía conservar la sesión"
 fi
-grep -qE '^session (stop|delete)' "$tmp/herdr_close.log" \
-  && fallo "con PR abierto no debía tocar la sesión: $(cat "$tmp/herdr_close.log")" || true
+if grep -qE '^session (stop|delete)' "$tmp/herdr_close.log"; then
+  fallo "con PR abierto no debía tocar la sesión: $(cat "$tmp/herdr_close.log")"
+fi
 
 echo "OK duo runtime"
