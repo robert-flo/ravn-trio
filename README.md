@@ -1,6 +1,6 @@
 # ravn-trio
 
-Trío PM/WK/RV local en tabs de [herdr](https://herdr.dev): repo de código del dúo `ravn-trio` / `ravn-trio-arch` (Arquetipo A). Spec: robert-flo/PJ-NIRI-rf-omarchy-workstation#58.
+Dúo PM/OS en tabs de [herdr](https://herdr.dev) por defecto (el trío PM/WK/RV con `--hard`): repo de código del dúo `ravn-trio` / `ravn-trio-arch` (Arquetipo A). Spec: robert-flo/PJ-NIRI-rf-omarchy-workstation#58.
 
 ## Instalación
 
@@ -20,6 +20,7 @@ Requiere `herdr` ≥ 0.9.5, `jq`, `git` y `notify-send` (libnotify).
 ├── pj-trio                  # Launcher: despacha por runtime/commands.tsv; sin subcomando → start
 ├── trio-status              # Alias de `pj-trio status` (lo invoca el PM)
 ├── trio-pm-prompt.md        # Plantilla del arranque del PM
+├── trio-duo-prompt.md       # Plantilla del arranque del PM del dúo
 ├── trio.conf.example        # Defaults: kinds por rol, identidad git, integración herdr
 └── runtime/
     ├── commands.tsv         # Catálogo: start, kickoff, status, help
@@ -42,12 +43,12 @@ Instalado: todo bajo `/usr/share/ravn/trio/` y `/usr/bin/pj-trio` → symlink al
 
 ## `pj-trio`
 
-`pj-trio` es un inicializador idempotente para herdr que prepara un workspace con tres tabs dedicados e independientes a pantalla completa para los roles del trío: **PM**, **WK** y **RV**.
+`pj-trio` es un inicializador idempotente para herdr. Por defecto abre el **dúo**: un workspace con dos tabs dedicados e independientes a pantalla completa, **PM** y **OS**, y una sesión herdr persistente (queda en `status.json` para que `resume`, `watch` y `close` la usen). Con `--hard` abre el trío completo con tres tabs, **PM**, **WK** y **RV**. Con `--oneshot` arranca un solo OS sin sesión persistente.
 
 ### Uso
 
 ```bash
-pj-trio [--dry-run] [--no-kickoff] [--print-kickoff] <proyecto> <ticket> [--repo <miembro>] [--base <rama>]
+pj-trio [--hard] [--oneshot] [--dry-run] [--no-kickoff] [--print-kickoff] <proyecto> <ticket> [--repo <miembro>] [--base <rama>]
 ```
 
 - `<proyecto>`: Ruta al checkout git del proyecto meta (`pj-*` o un home repo `HR-*`) o nombre del directorio. Si pasás únicamente el nombre, se resuelve contra la variable de entorno `$PJ_TRIO_ROOT`, o por defecto contra el directorio padre de `$PWD` y `$PJ_TRIO_ROOTS` (default `/z-drive/tries /z-home-repos /z/repos`: clones de try, home repos `/z-home-repos/<HR-X>` y raíces de worktrees de ravn-git-bare-clone).
@@ -55,6 +56,8 @@ pj-trio [--dry-run] [--no-kickoff] [--print-kickoff] <proyecto> <ticket> [--repo
 - `--repo <miembro>`: Repositorio miembro opcional, donde vive el issue. Acepta ruta, nombre del directorio, nombre del repo en GitHub (`pj-domina-rf-git-setup` o `robert-flo/pj-domina-rf-git-setup`) o nombre corto único (`rf-git-setup`). Se busca siempre igual, sin depender de `$PWD`: subdirectorios del proyecto (layout de try-clone, `rf-<nombre>`), hermanos y las raíces `$PJ_TRIO_ROOTS` (default `/z-drive/tries`, con el prefijo de fecha de `try clone`). El PM lee el issue con `gh issue view <ticket> -R <dueño>/<miembro>` y el handoff/agentes usan la clave `<miembro>-<ticket>` (no choca el #4 de dos miembros). Los agentes abren en el clon del miembro y el meta-repo se les añade con `--add-dir`.
 - Proyecto meta ausente: si `<proyecto>` es un nombre (o `dueño/nombre`) que no está en las raíces, `pj-trio` avisa y clona **solo ese** meta-repo con try-clone (`PJ_TRIO_CLONE_CMD`, default `try exec --path {root} clone {url} | bash`, en la primera raíz de `$PJ_TRIO_ROOTS`; dueño `PJ_TRIO_OWNER`, default `robert-flo`) y sigue. En `--dry-run` solo muestra el comando; `PJ_TRIO_NO_CLONE=1` lo desactiva.
 - `--base <rama>`: Rama del spec cuando el ticket es un sub-issue (ADR 0006 de pj-template): el worktree del WK sale de `origin/<rama>` y su PR va contra `<rama>`. Sin `--base` (un trivial), sale de `origin/HEAD` y el PR va a la rama por defecto. Acepta `origin/<rama>`. Como la base termina en comandos que corre el PM, solo se aceptan letras, números, `.`, `_`, `/` y `-` (`^[A-Za-z0-9][A-Za-z0-9._/-]*$`), además de `git check-ref-format --branch`. La rama tiene que existir en `origin` del miembro (ref exacta: `git ls-remote --exit-code origin refs/heads/<rama>`): si no existe, `pj-trio` falla antes de abrir los tabs.
+- `--hard`: Trío completo (PM/WK/RV) con tres tabs, el modo anterior a v0.3.0. `--hard` con `--oneshot` falla.
+- `--oneshot`: Un solo agente OS, sin sesión herdr persistente ni tabs extra: el modo de un solo OS para tickets triviales.
 - `--dry-run`: Muestra los comandos y la topología sin aplicarlos.
 - `--no-kickoff`: Escribe `kickoff.md` y el `status.json` inicial (sin pisar uno existente), pero no envía el prompt de arranque al PM.
 - `--print-kickoff`: Imprime el prompt de arranque renderizado y sale (para pegarlo a mano).
@@ -92,6 +95,7 @@ El tipo de agente a iniciar en cada rol se define mediante variables en un archi
 - `PM_KIND`: Kind del agente para el rol PM (por ejemplo `"agy"`).
 - `WK_KIND`: Kind del agente para el rol WK (por ejemplo `"agy"`).
 - `RV_KIND`: Kind del agente para el rol RV (por ejemplo `"agy"`).
+- `OS_KIND`: Kind del agente para el rol OS del dúo (por ejemplo `"agy"`).
 
 Si dejás un valor vacío (`""`), el tab correspondiente queda en un shell interactivo para que arranques el proceso manualmente.
 
@@ -105,10 +109,10 @@ El archivo de configuración se busca en el siguiente orden de precedencia:
 
 ### Estado real (`fleet`, `watch`) y cuota
 
-- `pj-trio fleet --json` agrega a cada trío `active_agent_target` y `active_herdr_status` (el agente que tiene el paso: WK, RV u OS, o el PM en el resto, y su estado en herdr) y `quota_resets_in` (vacío si el panel no trae `Resets in`). `pm_herdr_status` y el resto de los campos siguen igual.
-- `pj-trio watch` marca `detenido` con el estado del agente del paso (`wk`, `rv`, `os`); en los demás pasos usa el del PM. Un PM `done`/`idle` esperando a su WK en `working` no dispara «detenido».
+- `pj-trio fleet --json` agrega a cada trío `modo` (`duo`, `hard`, o nada en un `--oneshot`), `active_agent_target` y `active_herdr_status` (el agente que tiene el paso y su estado en herdr) y `quota_resets_in` (vacío si el panel no trae `Resets in`). `pm_herdr_status` y el resto de los campos siguen igual. En un dúo el dueño del paso `wk` es el agente OS y el del paso `rv` (y de `plan`, `merge` y `cierre`) es el PM; en un trío siguen siendo WK/RV/OS con el PM en el resto.
+- `pj-trio watch` marca `detenido` con el estado del agente que tiene el paso (en un dúo el OS en `wk` y el PM en `rv`; en un trío `wk`, `rv`, `os`); en los demás pasos usa el del PM. Un PM `done`/`idle` esperando a su OS o WK en `working` no dispara «detenido».
 - `estado_real=sin-cuota` gana sobre `colgado` y `detenido`. Se detecta con `TRIO_QUOTA_PATTERNS` (ERE, sin distinguir mayúsculas; default en `trio.conf.example`) sobre las últimas 40 líneas del agente del paso. El mensaje de agy `Individual quota reached` se reconoce siempre, aunque tu `trio.conf` pise `TRIO_QUOTA_PATTERNS`. Si trae `Resets in 3h56m30s.`, `fleet --json` lo expone como `quota_resets_in` y el aviso de `watch` dice `reinicia en 3h56m30s`.
-- Con `sin-cuota`, `pj-trio resume <proyecto> <ticket> --kind cursor --role <rol>` releva el rol sin `--force`.
+- Con `sin-cuota`, `pj-trio resume <proyecto> <ticket> --kind cursor --role <rol>` releva el rol sin `--force`. En un dúo solo se releva `--role os` o `--role pm` (`--role wk` o `--role rv` falla: esos roles no existen ahí), y `close` detiene y borra la sesión persistente del dúo cuando su PR final está mergeado, igual que la de un spec.
 
 ### Rol Directo y Verificación
 
@@ -126,7 +130,7 @@ Si ejecutás `pj-trio` una segunda vez con los mismos argumentos:
 - Detecta el workspace existente por su etiqueta.
 - Reutiliza los tabs `pm`, `wk` y `rv` ya creados.
 - No duplica procesos ni paneles de agentes en ejecución.
-- Mantiene exactamente 3 tabs y 3 paneles en total, sin splits residuales ni paneles huérfanos.
+- Mantiene exactamente 2 tabs y 2 paneles en el dúo, 3 tabs y 3 paneles con `--hard`, sin splits residuales ni paneles huérfanos.
 
 ### Worktree del WK
 
@@ -138,6 +142,15 @@ El PM crea un worktree nuevo por ticket (paso 2 de `trio-pm-prompt.md`) con [rav
 - Base: `origin/<rama del spec>` con `--base` (sub-issue) u `origin/HEAD` sin `--base` (trivial).
 - PR: el WK lo abre con `gh pr create -R <repo> --base '<rama del spec>'`. En un trivial lo abre sin `--base`, y gh usa la rama por defecto.
 - Al cerrar: `git -C /z/repos/<miembro> worktree remove <ruta>`. El clon del miembro que encontró pj-trio es para leer.
+
+### El dúo por defecto (#100)
+
+`pj-trio start` abre el dúo: tabs **pm** y **os** (`PM_KIND` y `OS_KIND`), sesión herdr persistente siempre, y `status.json` lleva `"modo": "duo"` (un trío lleva `"modo": "hard"`; un `--oneshot` no lleva `modo`). El arranque del PM se renderiza de `trio-duo-prompt.md` (variable `PJ_TRIO_DUO_PROMPT`; las de los otros modos no cambian) y lleva el flujo completo del PM:
+
+- **Spec:** el PM lee el spec y sus sub-issues, escribe `plan.md` con el orden de los bloqueos, corre `/codebase-design` UNA sola vez y lo deja por escrito en el plan, crea la rama del spec en origin y pasa los sub-issues **uno a la vez** al OS. Cada encargo abre con la línea literal `Modo dúo:`; el OS mergea su sub-PR a la rama del spec con validación liviana y CI verde, y el PM comprueba el merge en GitHub antes de pasar al siguiente. Con todos mergeados, el PM abre el PR final (cuerpo `/pr` con `## Merge Danger`), lo revisa él mismo en línea y en serie (sin subagentes: primero el eje de estándares, después el eje de spec) y mergea solo si no hay hallazgos bloqueantes **y** `Door: two-way` con `Blast Radius: Low`, con CI verde y el head exacto (`--match-head-commit`). En cualquier otro caso: `ready-to-merge` y `needs-roberto`, sin merge. Con bloqueantes devuelve el trabajo al OS y repite la revisión; tras dos rondas sin quedar limpio escala.
+- **Ticket suelto:** el mismo flujo sin diseño ni sub-issues: el OS implementa de punta a punta, abre el PR y el PM lo revisa en línea y lo mergea con la misma regla.
+- El cierre es el del trío: estado `hecho`, commit + push del meta-repo, `worktree remove` de cada worktree y `herdr workspace close`. `pj-trio close` detiene y borra la sesión del dúo cuando el PR final está mergeado.
+- El A/B de ravn-trio#92 (trío vs OS+RV) mostró ~35% menos costo y ~3× más velocidad que el trío con revisión doble redundante; el dúo va un paso más allá quitando el RV dedicado.
 
 ### El PM maneja a WK y RV (#60)
 
