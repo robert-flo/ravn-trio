@@ -103,6 +103,13 @@ El archivo de configuración se busca en el siguiente orden de precedencia:
 4. Archivo de respaldo `trio.conf.example` (junto a `pj-trio`).
 5. Archivo `trio.conf.example` (junto a `pj-trio`) dentro del proyecto objetivo.
 
+### Estado real (`fleet`, `watch`) y cuota
+
+- `pj-trio fleet --json` agrega a cada trío `active_agent_target` y `active_herdr_status` (el agente que tiene el paso: WK, RV u OS, o el PM en el resto, y su estado en herdr) y `quota_resets_in` (vacío si el panel no trae `Resets in`). `pm_herdr_status` y el resto de los campos siguen igual.
+- `pj-trio watch` marca `detenido` con el estado del agente del paso (`wk`, `rv`, `os`); en los demás pasos usa el del PM. Un PM `done`/`idle` esperando a su WK en `working` no dispara «detenido».
+- `estado_real=sin-cuota` gana sobre `colgado` y `detenido`. Se detecta con `TRIO_QUOTA_PATTERNS` (ERE, sin distinguir mayúsculas; default en `trio.conf.example`) sobre las últimas 40 líneas del agente del paso. El mensaje de agy `Individual quota reached` se reconoce siempre, aunque tu `trio.conf` pise `TRIO_QUOTA_PATTERNS`. Si trae `Resets in 3h56m30s.`, `fleet --json` lo expone como `quota_resets_in` y el aviso de `watch` dice `reinicia en 3h56m30s`.
+- Con `sin-cuota`, `pj-trio resume <proyecto> <ticket> --kind cursor --role <rol>` releva el rol sin `--force`.
+
 ### Rol Directo y Verificación
 
 Cuando el kind configurado es `agy`, cada tab arranca el agente directamente con su rol asignado (`--agent PM-<proyecto>`, `--agent WK-<proyecto>`, `--agent RV-<proyecto>`), sin pasar por menús interactivos ni selectores manuales.

@@ -49,12 +49,18 @@ bash -c '
   [[ "$TRIO_STALE_MINUTES" == "15" ]] || { echo "esperaba TRIO_STALE_MINUTES=15, dio $TRIO_STALE_MINUTES" >&2; exit 1; }
   [[ "$TRIO_LEASE_MINUTES" == "15" ]] || { echo "esperaba TRIO_LEASE_MINUTES=15, dio $TRIO_LEASE_MINUTES" >&2; exit 1; }
   [[ -n "$TRIO_QUOTA_PATTERNS" ]] || { echo "esperaba TRIO_QUOTA_PATTERNS no vacío" >&2; exit 1; }
+  grep -iEq "$TRIO_QUOTA_PATTERNS" <<<"Individual quota reached. Resets in 3h56m30s." || { echo "el default de TRIO_QUOTA_PATTERNS debe incluir el mensaje de agy" >&2; exit 1; }
   grep -iEq "$TRIO_QUOTA_PATTERNS" <<<"Error 429: rate limit exceeded" || { echo "TRIO_QUOTA_PATTERNS debe detectar rate limit/429" >&2; exit 1; }
   printf "TRIO_STALE_MINUTES=30\nTRIO_LEASE_MINUTES=45\nTRIO_QUOTA_PATTERNS=\"mi-cuota\"\n" > "$project_dir/.trio/trio.conf"
   trio_cargar_config
   [[ "$TRIO_STALE_MINUTES" == "30" ]] || { echo "repo no sobrescribió TRIO_STALE_MINUTES: $TRIO_STALE_MINUTES" >&2; exit 1; }
   [[ "$TRIO_LEASE_MINUTES" == "45" ]] || { echo "repo no sobrescribió TRIO_LEASE_MINUTES: $TRIO_LEASE_MINUTES" >&2; exit 1; }
   [[ "$TRIO_QUOTA_PATTERNS" == "mi-cuota" ]] || { echo "repo no sobrescribió TRIO_QUOTA_PATTERNS: $TRIO_QUOTA_PATTERNS" >&2; exit 1; }
+  # El patrón de agy se aplica siempre, aunque el trio.conf pise TRIO_QUOTA_PATTERNS (#92).
+  agy="⚠ INDIVIDUAL QUOTA REACHED. Please upgrade your subscription to increase your limits."
+  grep -iEq "$(trio_quota_regex)" <<<"$agy" || { echo "trio_quota_regex debe detectar el mensaje de agy con TRIO_QUOTA_PATTERNS propio" >&2; exit 1; }
+  grep -iEq "$(trio_quota_regex)" <<<"mi-cuota agotada" || { echo "trio_quota_regex debe conservar el patrón propio" >&2; exit 1; }
+  if grep -iEq "$(trio_quota_regex)" <<<"todo bien"; then echo "trio_quota_regex no debe coincidir con texto normal" >&2; exit 1; fi
 ' || fallo "falló verificación de TRIO_STALE_MINUTES / TRIO_LEASE_MINUTES / TRIO_QUOTA_PATTERNS en trio_cargar_config"
 
 echo "OK config por capas"

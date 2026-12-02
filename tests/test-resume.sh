@@ -74,7 +74,7 @@ case "\${1:-} \${2:-}" in
       vivo)
         echo '{"result":{"agent":{"name":"wk-miembro-repo-230","agent_status":"running","interactive_ready":true,"workspace_id":"w1","pane_id":"p2"}}}'
         ;;
-      sin-cuota)
+      sin-cuota|sin-cuota-agy)
         echo '{"result":{"agent":{"name":"wk-miembro-repo-230","agent_status":"idle","interactive_ready":true,"workspace_id":"w1","pane_id":"p2"}}}'
         ;;
       muerto)
@@ -94,6 +94,9 @@ case "\${1:-} \${2:-}" in
   "agent read")
     if [[ "\$mode" == "sin-cuota" ]]; then
       echo "Error 429: quota exceeded"
+    elif [[ "\$mode" == "sin-cuota-agy" ]]; then
+      echo '⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
+      echo 'Resets in 3h56m30s.'
     elif [[ "\$mode" == "ready-agy" ]]; then
       echo ">"
     elif [[ "\$mode" == "ready-cursor" ]]; then
@@ -233,6 +236,15 @@ echo "vivo" > "$mode_file"
 write_status "$past_iso"
 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor >/dev/null \
   || fallo "debió permitir relevo con lease vencido"
+
+# 5b. Cuota literal de agy (#92) con lease vigente y latido fresco: procede sin --force.
+echo "sin-cuota-agy" > "$mode_file"
+write_status "$future_iso"
+: > "$herdr_log"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk >/dev/null 2>"$tmp/err_agy" \
+  || fallo "con estado_real=sin-cuota (texto de agy) debió proceder sin --force: $(cat "$tmp/err_agy")"
+grep -qF -- 'agent start wk-miembro-repo-230 --kind cursor' "$herdr_log" \
+  || fallo "no lanzó el relevo cursor con sin-cuota de agy: $(cat "$herdr_log")"
 
 # 6. Relevo con --force cuando está vivo y lease vigente
 echo "vivo" > "$mode_file"

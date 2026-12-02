@@ -147,6 +147,8 @@ collect_snapshot() {
         owner: ($it.owner // ""),
         pm_agent: ($it.pm_agent // ""),
         pm_herdr_status: ($it.pm_herdr_status // ""),
+        active_herdr_status: ($it.active_herdr_status // ""),
+        quota_resets_in: ($it.quota_resets_in // ""),
         workspace_id: ($it.workspace_id // ""),
         session: ($it.session // ""),
         pr: ($it.pr // ""),
@@ -161,7 +163,9 @@ collect_snapshot() {
 
 # marcar_detenidos <prev> <curr>: arrastra entre ciclos si el agente de un ticket
 # en-curso ya estuvo working (visto_working) y cuántos ciclos seguidos lleva
-# idle sin cambiar paso ni heartbeat_at (idle_ciclos). Al llegar a
+# idle sin cambiar paso ni heartbeat_at (idle_ciclos). El estado que cuenta es el
+# del agente que tiene el paso (active_herdr_status) en wk/rv/os y el del PM en el
+# resto: un PM done/idle esperando a su WK no es un freno. Al llegar a
 # PJ_TRIO_IDLE_CYCLES (default 2) marca estado_real = "detenido". Un idle
 # inicial (sin working antes) o de un solo ciclo no cuenta. `done` es idle sin ver.
 marcar_detenidos() {
@@ -170,10 +174,12 @@ marcar_detenidos() {
   jq -S -n --argjson prev "$prev_json" --argjson curr "$curr_json" --argjson n "$ciclos" '
     $curr | with_entries(
       .key as $k | ($prev[$k] // null) as $p | .value as $c
-      | ($c.pm_herdr_status == "idle" or $c.pm_herdr_status == "done") as $idle
+      | (if ($c.paso == "wk" or $c.paso == "rv" or $c.paso == "os") and (($c.active_herdr_status // "") != "")
+         then $c.active_herdr_status else $c.pm_herdr_status end) as $st
+      | ($st == "idle" or $st == "done") as $idle
       | .value += (
           if $c.estado != "en-curso" then {visto_working: false, idle_ciclos: 0}
-          elif $c.pm_herdr_status == "working" then {visto_working: true, idle_ciclos: 0}
+          elif $st == "working" then {visto_working: true, idle_ciclos: 0}
           elif $idle and ($p != null) and ($p.visto_working // false) then
             if ($c.paso == $p.paso) and (($c.heartbeat_at // "") == ($p.heartbeat_at // "")) then
               {visto_working: true, idle_ciclos: (($p.idle_ciclos // 0) + 1)}
@@ -234,6 +240,7 @@ diff_snapshots() {
           ),
           estado: $c.estado,
           estado_real: $cr,
+          quota_resets_in: ($c.quota_resets_in // ""),
           paso: $c.paso,
           pm_agent: $c.pm_agent,
           pm_herdr_status: $c.pm_herdr_status,
@@ -335,7 +342,7 @@ enrich_and_emit() {
   print_section "Watch — ${project_name}"
   for (( i = 0; i < count; i++ )); do
     ev="$(jq -c ".[$i]" <<<"$enriched")"
-    local clave tipo paso prev_estado prev_estado_real prev_paso prev_pm
+    local clave tipo paso quota_resets_in prev_estado prev_estado_real prev_paso prev_pm
     clave="$(jq -r '.clave' <<<"$ev")"
     tipo="$(jq -r '.tipo' <<<"$ev")"
     estado="$(jq -r '.estado' <<<"$ev")"
@@ -351,6 +358,10 @@ enrich_and_emit() {
 
     printf '  %s [%s]: estado=%s real=%s paso=%s pm=%s\n' \
       "$clave" "$tipo" "${estado:--}" "${estado_real:--}" "${paso:--}" "${pm_status:--}"
+    quota_resets_in="$(jq -r '.quota_resets_in // ""' <<<"$ev")"
+    if [[ "$estado_real" == "sin-cuota" && -n "$quota_resets_in" ]]; then
+      printf '    cuota agotada: reinicia en %s\n' "$quota_resets_in"
+    fi
     if [[ "$tipo" == "estado" ]]; then
       printf '    estado: %s -> %s\n' "${prev_estado:--}" "${estado:--}"
     elif [[ "$tipo" == "estado_real" ]]; then
@@ -373,7 +384,7 @@ notify_events() {
   [[ "$no_notify" -eq 0 ]] || return 0
   local events_json="$1"
   local count i ev clave estado estado_real prev_estado prev_estado_real pm_status prev_pm_status paso
-  local urgencia sonido target_state titulo cuerpo
+  local urgencia sonido target_state titulo cuerpo resets_in
 
   count="$(jq 'length' <<<"$events_json")"
   for (( i = 0; i < count; i++ )); do
@@ -413,6 +424,10 @@ notify_events() {
 
     titulo="pj-trio watch: ${clave} (${target_state})"
     cuerpo="estado=${estado:--} real=${estado_real:--} paso=${paso:--}"
+    resets_in="$(jq -r '.quota_resets_in // ""' <<<"$ev")"
+    if [[ "$target_state" == "sin-cuota" && -n "$resets_in" ]]; then
+      cuerpo+=" reinicia en ${resets_in}"
+    fi
 
     if command -v herdr >/dev/null 2>&1 && herdr notification show "$titulo" --body "$cuerpo" --sound "$sonido" >/dev/null 2>&1; then
       :

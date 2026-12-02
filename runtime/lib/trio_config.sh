@@ -13,6 +13,8 @@ trio_cargar_config() {
     TRIO_STALE_MINUTES=""
     TRIO_LEASE_MINUTES=""
     TRIO_QUOTA_PATTERNS=""
+    # Mensaje real de agy al agotar la cuota; se aplica siempre (ver trio_quota_regex).
+    TRIO_QUOTA_PATTERNS_AGY="individual quota reached"
 
     # Capas (la última gana): defaults del sistema → override en /zt → repo.
     # PJ_TRIO_CONFIG, si está, reemplaza todas las capas. Nada en $HOME.
@@ -42,11 +44,19 @@ trio_cargar_config() {
     [[ -n "$OS_KIND" ]] || OS_KIND="${PM_KIND:-agy}"
     [[ -n "${TRIO_STALE_MINUTES:-}" ]] || TRIO_STALE_MINUTES="15"
     [[ -n "${TRIO_LEASE_MINUTES:-}" ]] || TRIO_LEASE_MINUTES="15"
-    [[ -n "${TRIO_QUOTA_PATTERNS:-}" ]] || TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota"
+    [[ -n "${TRIO_QUOTA_PATTERNS:-}" ]] || TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota|individual quota reached"
     config_file=""
     if ((${#trio_config_capas[@]})); then
         config_file="${trio_config_capas[*]}"
     fi
+}
+
+# trio_quota_regex: ERE para detectar sin-cuota en la salida de un panel. Suma el
+# patrón de agy a TRIO_QUOTA_PATTERNS, así un trio.conf que pise este último no
+# lo deja sin reconocer el mensaje de agy. Usar con `grep -iE`.
+trio_quota_regex() {
+    local patrones="${TRIO_QUOTA_PATTERNS:-}" agy="${TRIO_QUOTA_PATTERNS_AGY:-individual quota reached}"
+    printf '%s\n' "${patrones:+$patrones|}$agy"
 }
 
 trio_localizar_recursos() {
