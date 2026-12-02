@@ -160,6 +160,7 @@ _fleet_inspeccionar_agente_herdr() {
   active_agent_target=""
   active_herdr_status="unavailable"
   quota_hit=0
+  quota_resets_in=""
 
   local rol="pm"
   case "$paso" in
@@ -217,8 +218,13 @@ _fleet_inspeccionar_agente_herdr() {
   if [[ -z "$tail_out" && -n "$pane_id" ]]; then
     tail_out="$(trio_herdr_cmd "$sess" pane read "$pane_id" 2>/dev/null | tail -n 40 || true)"
   fi
-  if [[ -n "$tail_out" && -n "${TRIO_QUOTA_PATTERNS:-}" ]] && grep -iEq "$TRIO_QUOTA_PATTERNS" <<<"$tail_out"; then
+  # El patrón de agy («Individual quota reached») se aplica siempre, aunque el
+  # trio.conf del usuario defina su propio TRIO_QUOTA_PATTERNS sin él.
+  local patrones="$TRIO_QUOTA_PATTERNS_FIJOS"
+  [[ -n "${TRIO_QUOTA_PATTERNS:-}" ]] && patrones="${TRIO_QUOTA_PATTERNS}|${patrones}"
+  if [[ -n "$tail_out" ]] && grep -iEq "$patrones" <<<"$tail_out"; then
     quota_hit=1
+    quota_resets_in="$(grep -ioE 'resets in [0-9]+[dhms][0-9dhms]*' <<<"$tail_out" | tail -n 1 | awk '{print $3}' || true)"
   fi
 }
 
@@ -428,6 +434,7 @@ for status_file in "${status_files[@]}"; do
   active_agent_target=""
   active_herdr_status="unavailable"
   quota_hit=0
+  quota_resets_in=""
   if [[ "$herdr_cli_ok" -eq 1 ]]; then
     _fleet_inspeccionar_agente_herdr "$paso" "$owner_hint" "$workspace_id" "$sess_hint" "$sess_agent_list"
   fi
@@ -496,6 +503,9 @@ for status_file in "${status_files[@]}"; do
     --arg branch "$wt_branch" \
     --arg last_commit "$wt_last_commit" \
     --arg pr "$effective_pr" \
+    --arg active_agent "$active_agent_target" \
+    --arg active_status "$active_herdr_status" \
+    --arg resets_in "$quota_resets_in" \
     '{
       clave: $clave,
       ticket: ($s.ticket // $clave),
@@ -506,6 +516,9 @@ for status_file in "${status_files[@]}"; do
       owner: $owner,
       pm_agent: $pm_agent,
       pm_herdr_status: $pm_status,
+      active_agent: $active_agent,
+      active_herdr_status: $active_status,
+      quota_resets_in: $resets_in,
       workspace_id: $ws_id,
       session: $sess,
       heartbeat_at: ($s.heartbeat_at // ""),

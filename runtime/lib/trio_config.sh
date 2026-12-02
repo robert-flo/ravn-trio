@@ -42,7 +42,10 @@ trio_cargar_config() {
     [[ -n "$OS_KIND" ]] || OS_KIND="${PM_KIND:-agy}"
     [[ -n "${TRIO_STALE_MINUTES:-}" ]] || TRIO_STALE_MINUTES="15"
     [[ -n "${TRIO_LEASE_MINUTES:-}" ]] || TRIO_LEASE_MINUTES="15"
-    [[ -n "${TRIO_QUOTA_PATTERNS:-}" ]] || TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota"
+    [[ -n "${TRIO_QUOTA_PATTERNS:-}" ]] || TRIO_QUOTA_PATTERNS="rate limit|rate_limit|quota exceeded|quota reached|resource exhausted|resource_exhausted|too many requests|429|usage limit|insufficient_quota|out of quota|sin cuota"
+    # Mensaje real de agy sin cuota; se suma siempre a TRIO_QUOTA_PATTERNS, aunque
+    # una capa de trio.conf lo pise sin incluirlo.
+    TRIO_QUOTA_PATTERNS_FIJOS="quota reached"
     config_file=""
     if ((${#trio_config_capas[@]})); then
         config_file="${trio_config_capas[*]}"

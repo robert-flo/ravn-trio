@@ -1119,4 +1119,48 @@ comp_loop="$(bash -c '
 grep -qx -- '--loop' <<<"$comp_loop" || fallo "completion de watch debe incluir --loop: $comp_loop"
 grep -qx -- '--no-notify' <<<"$comp_loop" || fallo "completion de watch debe incluir --no-notify: $comp_loop"
 
+# Cuota de agy (#92): evento sin-cuota con heartbeat vencido y Resets in en el aviso.
+pj_agyw="$tmp/HR-AGYW"
+git init -q "$pj_agyw"
+echo 'proyecto: HR-AGYW' > "$pj_agyw/proyecto.yml"
+mkdir -p "$pj_agyw/.trio/ravn-trio-70"
+vencido_w="$(date -d '-40 minutes' --iso-8601=seconds)"
+cat > "$pj_agyw/.trio/ravn-trio-70/status.json" <<EOF
+{"ticket":"ravn-trio-70","estado":"en-curso","paso":"wk","owner":"pm-ravn-trio-70","timestamp":"$vencido_w","heartbeat_at":"$vencido_w"}
+EOF
+mkdir -p "$tmp/bin_agyw"
+notif_agyw="$tmp/notif_agyw.log"
+cat > "$tmp/bin_agyw/herdr" <<EOF
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "workspace list")
+    echo '{"result":{"workspaces":[{"workspace_id":"w70","label":"trio HR-AGYW/ravn-trio#70"}]}}'
+    ;;
+  "agent list") echo '{"result":{"agents":[]}}' ;;
+  "agent get")
+    echo "{\"result\":{\"agent\":{\"name\":\"\${3:-}\",\"agent_status\":\"idle\",\"pane_id\":\"p70\"}}}"
+    ;;
+  "agent read")
+    if [[ "\${3:-}" == wk-* ]]; then
+      echo '⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
+      echo 'Resets in 3h56m30s.'
+    else
+      echo 'esperando al WK'
+    fi
+    ;;
+  "notification show") echo "\$*" >> "$notif_agyw" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin_agyw/herdr"
+snap_agyw="$tmp/snap_agyw.json"
+echo '{"ravn-trio-70":{"clave":"ravn-trio-70","ticket":"ravn-trio-70","estado":"en-curso","estado_real":"vivo","paso":"wk","pm_agent":"pm-ravn-trio-70","pm_herdr_status":"idle","session":"","pr":"","head":"","merge_danger":"","timestamp":""}}' > "$snap_agyw"
+out_agyw="$(PATH="$tmp/bin_agyw:$PATH" "$aqui/pj-trio" watch "$pj_agyw" --ticket ravn-trio-70 --snapshot "$snap_agyw" --json)"
+jq -e '.status == "changed" and .events[0].estado_real == "sin-cuota" and .events[0].quota_resets_in == "3h56m30s"' <<<"$out_agyw" >/dev/null \
+  || fallo "watch no emitió sin-cuota de agy con quota_resets_in: $out_agyw"
+grep -qF 'se renueva en 3h56m30s' "$notif_agyw" || fallo "el aviso de sin-cuota no trae Resets in: $(cat "$notif_agyw" 2>/dev/null)"
+echo '{"ravn-trio-70":{"clave":"ravn-trio-70","ticket":"ravn-trio-70","estado":"en-curso","estado_real":"vivo","paso":"wk","pm_agent":"pm-ravn-trio-70","pm_herdr_status":"idle","session":"","pr":"","head":"","merge_danger":"","timestamp":""}}' > "$snap_agyw"
+out_agyw_txt="$(PATH="$tmp/bin_agyw:$PATH" "$aqui/pj-trio" watch "$pj_agyw" --ticket ravn-trio-70 --snapshot "$snap_agyw" --no-notify)"
+grep -qF 'cuota: se renueva en 3h56m30s' <<<"$out_agyw_txt" || fallo "salida legible sin Resets in: $out_agyw_txt"
+
 echo "OK watch"

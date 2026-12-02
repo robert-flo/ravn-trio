@@ -74,7 +74,7 @@ case "\${1:-} \${2:-}" in
       vivo)
         echo '{"result":{"agent":{"name":"wk-miembro-repo-230","agent_status":"running","interactive_ready":true,"workspace_id":"w1","pane_id":"p2"}}}'
         ;;
-      sin-cuota)
+      sin-cuota|sin-cuota-agy)
         echo '{"result":{"agent":{"name":"wk-miembro-repo-230","agent_status":"idle","interactive_ready":true,"workspace_id":"w1","pane_id":"p2"}}}'
         ;;
       muerto)
@@ -94,6 +94,9 @@ case "\${1:-} \${2:-}" in
   "agent read")
     if [[ "\$mode" == "sin-cuota" ]]; then
       echo "Error 429: quota exceeded"
+    elif [[ "\$mode" == "sin-cuota-agy" ]]; then
+      echo "⚠ Individual quota reached. Please upgrade your subscription to increase your limits."
+      echo "Resets in 3h56m30s."
     elif [[ "\$mode" == "ready-agy" ]]; then
       echo ">"
     elif [[ "\$mode" == "ready-cursor" ]]; then
@@ -190,6 +193,13 @@ if PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --ki
   fallo "debió rechazar cuando estado_real == vivo sin --force"
 fi
 grep -qi "sigue vivo" "$tmp/err_vivo" || fallo "mensaje inesperado al rechazar vivo: $(cat "$tmp/err_vivo")"
+
+# 2b. Con el texto literal de agy sin cuota (#92) y lease vigente, el relevo procede sin --force.
+echo "sin-cuota-agy" > "$mode_file"
+write_status "$future_iso"
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" resume "$pj" 230 --repo "$miembro" --kind cursor --role wk --dry-run >"$tmp/out_agy" 2>&1 \
+  || fallo "relevo con agy sin cuota debía proceder sin --force: $(cat "$tmp/out_agy")"
+grep -qF 'Estado real: sin-cuota' "$tmp/out_agy" || fallo "estado_real esperado sin-cuota: $(cat "$tmp/out_agy")"
 
 # 3. --print-resume ensambla HANDOFF.md, status.json, contexto git, PR y kickoff.md
 echo "sin-cuota" > "$mode_file"

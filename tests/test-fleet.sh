@@ -446,4 +446,62 @@ jq -e '
   and (.[] | select(.clave == "ravn-trio-41") | .estado_real == "vivo" and .owner == "w41:p1")
 ' <<<"$json_sn" >/dev/null || fallo "agente vivo sin name clasificado como no vivo: $json_sn"
 
+# Agente del paso y cuota de agy (#92): el texto literal de agy da sin-cuota aunque
+# el heartbeat esté vencido y aunque el trio.conf del proyecto pise TRIO_QUOTA_PATTERNS;
+# fleet --json expone el agente del paso, su estado herdr y quota_resets_in.
+pj_agy="$tmp/HR-AGY"
+git init -q "$pj_agy"
+echo 'proyecto: HR-AGY' > "$pj_agy/proyecto.yml"
+mkdir -p "$pj_agy/.trio/ravn-trio-60" "$pj_agy/.trio/ravn-trio-61"
+printf 'TRIO_QUOTA_PATTERNS="mi-cuota"\n' > "$pj_agy/.trio/trio.conf"
+vencido_agy="$(date -d '-40 minutes' --iso-8601=seconds)"
+for n in 60 61; do
+  cat > "$pj_agy/.trio/ravn-trio-${n}/status.json" <<EOF
+{"ticket":"ravn-trio-${n}","estado":"en-curso","paso":"wk","owner":"pm-ravn-trio-${n}","timestamp":"$vencido_agy","heartbeat_at":"$vencido_agy"}
+EOF
+done
+mkdir -p "$tmp/bin_agy"
+cat > "$tmp/bin_agy/herdr" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "workspace list")
+    echo '{"result":{"workspaces":[{"workspace_id":"w60","label":"trio HR-AGY/ravn-trio#60"},{"workspace_id":"w61","label":"trio HR-AGY/ravn-trio#61"}]}}'
+    ;;
+  "agent list")
+    echo '{"result":{"agents":[]}}'
+    ;;
+  "agent get")
+    case "${3:-}" in
+      pm-*) st="done" ;;
+      wk-*) st="idle" ;;
+      *) exit 1 ;;
+    esac
+    echo "{\"result\":{\"agent\":{\"name\":\"${3:-}\",\"agent_status\":\"$st\",\"pane_id\":\"p-${3:-}\"}}}"
+    ;;
+  "agent read")
+    for i in $(seq 1 10); do echo "linea $i"; done
+    case "${3:-}" in
+      wk-ravn-trio-60)
+        echo '⚠ Individual quota reached. Please upgrade your subscription to increase your limits.'
+        echo 'Resets in 3h56m30s.'
+        ;;
+      wk-ravn-trio-61)
+        echo '⚠ INDIVIDUAL QUOTA REACHED. Please upgrade your subscription to increase your limits.'
+        ;;
+    esac
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin_agy/herdr"
+json_agy="$(PATH="$tmp/bin_agy:$PATH" "$aqui/pj-trio" fleet "$pj_agy" --json --no-gh)"
+jq -e '
+  (.[] | select(.clave == "ravn-trio-60")
+    | .estado_real == "sin-cuota" and .quota_resets_in == "3h56m30s"
+      and .active_agent == "wk-ravn-trio-60" and .active_herdr_status == "idle"
+      and .pm_herdr_status == "done")
+  and (.[] | select(.clave == "ravn-trio-61")
+    | .estado_real == "sin-cuota" and .quota_resets_in == "")
+' <<<"$json_agy" >/dev/null || fallo "cuota de agy / agente del paso mal expuestos en fleet --json: $json_agy"
+
 echo "OK fleet"

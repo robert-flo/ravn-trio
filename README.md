@@ -36,6 +36,10 @@ Instalado: todo bajo `/usr/share/ravn/trio/` y `/usr/bin/pj-trio` → symlink al
 
 `trio.conf` se lee por capas y la última gana: defaults (`/usr/share/ravn/trio/trio.conf`, si no `trio.conf.example`) → override de la máquina en `/zt/ravn/trio/trio.conf` (`TRIO_OVERRIDE_DIR`) → repo (`<proyecto>/.trio/trio.conf`). `PJ_TRIO_CONFIG` reemplaza todas las capas. Nada en `$HOME`.
 
+`TRIO_QUOTA_PATTERNS` (ERE, sin importar mayúsculas) decide cuándo `fleet` y `watch` marcan un agente `sin-cuota` según las últimas líneas de su panel; `sin-cuota` gana sobre `colgado` y `detenido`, y deja relevar con `pj-trio resume --kind cursor` sin `--force`. El patrón `quota reached` (agy: `⚠ Individual quota reached…`) se aplica siempre, aunque una capa lo pise. Si el panel trae `Resets in <tiempo>`, `fleet --json` lo expone en `quota_resets_in` y `watch` lo incluye en el aviso.
+
+`fleet --json` expone también el agente dueño del paso (`active_agent`) y su estado herdr (`active_herdr_status`). En los pasos `wk`, `rv` y `os`, `watch` decide `detenido` con ese estado; en el resto, con el del PM (`pm_herdr_status`).
+
 ## Plugin de herdr
 
 `herdr-plugin.toml` declara la acción **New trio** (`ravn.trio.new-trio`) y un link handler para URLs de issues de GitHub. La acción toma el ticket de la URL clicada o del número seleccionado y el proyecto del worktree o cwd del panel, y corre `pj-trio`. Para enlazarlo: `herdr plugin link /usr/share/ravn/trio` (o el checkout).

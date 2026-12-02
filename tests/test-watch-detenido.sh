@@ -35,12 +35,14 @@ case "\${1:-} \${2:-}" in
     ;;
   "agent get")
     n=\$(cat "\$ciclo_f" 2>/dev/null || echo 1)
+    # Con secuencia_wk, el WK sigue la suya y el resto la del PM.
+    [[ "\${3:-}" == wk-* && -f "\${seq_f}_wk" ]] && seq_f="\${seq_f}_wk"
     st="\$(sed -n "\${n}p" "\$seq_f")"
     [[ -n "\$st" ]] || st="\$(tail -n 1 "\$seq_f")"
     echo "{\"result\":{\"agent\":{\"name\":\"\${3:-}\",\"agent_status\":\"\$st\",\"workspace_id\":\"w50\",\"pane_id\":\"w50:p1\"}}}"
     ;;
   "agent read")
-    for i in \$(seq 1 30); do echo "linea \$i del panel"; done
+    for i in \$(seq 1 30); do echo "linea \$i del panel \${3:-}"; done
     ;;
   "notification show")
     echo "\$*" >> "$tmp/notif.log"
@@ -109,5 +111,35 @@ EOF
 rc=0
 out="$(PATH="$tmp/bin:$PATH" PJ_TRIO_WATCH_INTERVAL=1 "$aqui/pj-trio" watch "$pj" --ticket ravn-trio-50 --timeout 4 --json)" || rc=$?
 [[ "$rc" -eq 124 ]] || fallo "idle con heartbeat avanzando no debía disparar (rc=$rc): $out"
+
+# 6. Paso wk: PM done esperando a su WK que sigue working (#92). No hay detenido.
+printf '%s\n' working 'done' 'done' 'done' 'done' 'done' > "$tmp/secuencia"
+printf '%s\n' working working working working working working > "$tmp/secuencia_wk"
+cat > "$tmp/bin/inotifywait" <<'EOF'
+#!/usr/bin/env bash
+sleep 0.1
+exit 2
+EOF
+chmod +x "$tmp/bin/inotifywait"
+ahora="$(date --iso-8601=seconds)"
+cat > "$pj/.trio/ravn-trio-50/status.json" <<EOF
+{"ticket":"ravn-trio-50","estado":"en-curso","paso":"wk","owner":"pm-ravn-trio-50","heartbeat_at":"$ahora","timestamp":"$ahora"}
+EOF
+rm -f "$tmp/ciclo"
+rc=0
+out="$(PATH="$tmp/bin:$PATH" PJ_TRIO_WATCH_INTERVAL=1 "$aqui/pj-trio" watch "$pj" --ticket ravn-trio-50 --timeout 5 --json)" || rc=$?
+[[ "$rc" -eq 124 ]] || fallo "PM done con WK working no debía dar detenido (rc=$rc): $out"
+
+# 7. Paso wk: el WK de verdad idle (aunque el PM siga done) sí da detenido, con la cola del WK.
+printf '%s\n' working idle idle > "$tmp/secuencia_wk"
+rm -f "$tmp/ciclo"
+rc=0
+out="$(PATH="$tmp/bin:$PATH" PJ_TRIO_WATCH_INTERVAL=1 "$aqui/pj-trio" watch "$pj" --ticket ravn-trio-50 --timeout 30 --json)" || rc=$?
+[[ "$rc" -eq 0 ]] || fallo "WK idle sostenido debía dar detenido (rc=$rc): $out"
+jq -e '.events[0].estado_real == "detenido" and .events[0].active_agent == "wk-ravn-trio-50"' <<<"$out" >/dev/null \
+  || fallo "evento detenido del WK ausente: $out"
+[[ "$(cat "$tmp/ciclo")" -eq 3 ]] || fallo "detenido del WK debía salir en el ciclo 3, salió en $(cat "$tmp/ciclo")"
+grep -q 'linea 30 del panel wk-ravn-trio-50' <<<"$(jq -r '.events[0].tail' <<<"$out")" || fallo "la cola no es la del WK: $out"
+rm -f "$tmp/secuencia_wk"
 
 echo "OK watch detenido"
