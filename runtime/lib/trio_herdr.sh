@@ -330,7 +330,7 @@ trio_construir_args_agente() {
         return 0
     fi
 
-    trio_agent_args=(--agent "${role}-${project_name}")
+    trio_agent_args=(--dangerously-skip-permissions --agent "${role}-${project_name}")
     if [[ -n "$repo_path" ]]; then
         # El pane abre en el miembro; el meta-repo se añade al workspace de agy.
         trio_agent_args+=(--add-dir "$project_dir")
@@ -436,7 +436,7 @@ iniciar_agente_rol() {
                 if [[ "$kind" == cursor ]]; then
                     print_info "Para recuperar, en el pane ${pane_id}: cursor-agent ${trio_agent_args[*]}" >&2
                 else
-                    print_info "Para recuperar, en el pane ${pane_id}: agy --agent ${role}-${project_name}${repo_path:+ --add-dir $project_dir} -i \"Lee y segui las instrucciones de arranque del archivo ${trio_dir}/kickoff.md\"" >&2
+                    print_info "Para recuperar, en el pane ${pane_id}: agy ${trio_agent_args[*]} -i \"Lee y segui las instrucciones de arranque del archivo ${trio_dir}/kickoff.md\"" >&2
                 fi
             fi
         fi

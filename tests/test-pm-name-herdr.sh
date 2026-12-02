@@ -80,6 +80,10 @@ case "${1:-} ${2:-}" in
       echo "ERROR: -i recibido en agent start: $*" >&2
       exit 1
     fi
+    if [[ -f "$STUB_DIR/pm_hard_fail" && "$name" == pm-* ]]; then
+      echo '{"error":{"code":"spawn_failed","message":"boom"}}'
+      exit 1
+    fi
     if [[ -f "$STUB_DIR/pm_timeout" && "$name" == pm-* ]]; then
       touch "$STUB_DIR/pm_unnamed_ready"
       echo '{"error":{"code":"timeout","message":"timed out waiting for interactive readiness"}}'
@@ -126,8 +130,12 @@ chmod +x "$tmp/bin/herdr"
 export STUB_DIR="$tmp/s1"
 mkdir -p "$STUB_DIR"
 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null
-grep -q '^agent start pm-miembro-42 --kind agy --pane w24:p1 -- --agent PM-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
-  || fallo "PM no arrancó con herdr agent start esperado"
+grep -q '^agent start pm-miembro-42 --kind agy --pane w24:p1 -- --dangerously-skip-permissions --agent PM-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
+  || fallo "PM no arrancó con --dangerously-skip-permissions y --agent PM-HR-DEMO: $(cat "$STUB_DIR/herdr_calls.log")"
+grep -q '^agent start wk-miembro-42 --kind agy --pane w24:p-wk -- --dangerously-skip-permissions --agent WK-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
+  || fallo "WK no arrancó con --dangerously-skip-permissions y --agent WK-HR-DEMO"
+grep -q '^agent start rv-miembro-42 --kind agy --pane w24:p-rv -- --dangerously-skip-permissions --agent RV-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
+  || fallo "RV no arrancó con --dangerously-skip-permissions y --agent RV-HR-DEMO"
 if grep -q -- ' -i ' "$STUB_DIR/herdr_calls.log"; then
   fallo "no debía pasar -i a agy en herdr agent start"
 fi
@@ -158,8 +166,8 @@ mkdir -p "$STUB_DIR"
 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --kind cursor "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 pm_start="$(grep '^agent start pm-miembro-42 --kind cursor' "$STUB_DIR/herdr_calls.log" || true)"
 [[ -n "$pm_start" ]] || fallo "cursor: PM no arrancó con herdr agent start: $(cat "$STUB_DIR/herdr_calls.log")"
-if grep -qE 'Lee y segui|\.cursor/rules/' <<<"$pm_start"; then
-  fallo "cursor: herdr agent start no debe llevar prompt posicional: $pm_start"
+if grep -qE 'Lee y segui|\.cursor/rules/|--dangerously-skip-permissions' <<<"$pm_start"; then
+  fallo "cursor: herdr agent start no debe llevar prompt posicional ni flags de agy: $pm_start"
 fi
 grep -qF "agent prompt pm-miembro-42 @$pj/.cursor/rules/pm-trio-hr-demo.mdc Lee y segui al pie de la letra las instrucciones de arranque del archivo $pj/.trio/miembro-42/kickoff.md" "$STUB_DIR/herdr_calls.log" \
   || fallo "cursor: no envió el arranque vía herdr agent prompt al name: $(cat "$STUB_DIR/herdr_calls.log")"
@@ -188,6 +196,15 @@ PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --no-kickoff "$pj" 42 --repo "$miembro" >/
 [[ -s "$pj/.trio/miembro-42/kickoff.md" ]] || fallo "--no-kickoff no reescribió kickoff.md con status.json previo"
 jq -e '.paso == "wk" and .note == "previo"' "$pj/.trio/miembro-42/status.json" >/dev/null \
   || fallo "--no-kickoff pisó el status.json preexistente: $(cat "$pj/.trio/miembro-42/status.json")"
+
+# 2e. Fallo duro al arrancar PM con agy: el comando sugerido de recuperación incluye --dangerously-skip-permissions.
+rm -rf "$pj/.trio/miembro-42"
+export STUB_DIR="$tmp/s2e"
+mkdir -p "$STUB_DIR"
+touch "$STUB_DIR/pm_hard_fail"
+err_rec="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" 2>&1 || true)"
+grep -qF "Para recuperar, en el pane w24:p1: agy --dangerously-skip-permissions --agent PM-HR-DEMO --add-dir $pj" <<<"$err_rec" \
+  || fallo "comando de recuperación manual sin --dangerously-skip-permissions: $err_rec"
 
 # 3. watch y fleet: cuando el PM no aparece por name en herdr agent get, resuelven por workspace_id / pane_id.
 pj2="$tmp/HR-WATCH"

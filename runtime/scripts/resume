@@ -341,20 +341,14 @@ resume_file="${trio_dir}/resume-${target_role}.md"
 
 # Construir args del agente destino preservando --repo (cwd miembro + --add-dir meta-repo)
 construir_args_relevo() {
-    resume_agent_args=()
+    # Reutiliza la construcción única de flags (start, review y resume) en 2 pasos.
+    trio_construir_args_agente "$target_role_upper" "$target_kind"
+    resume_agent_args=("${trio_agent_args[@]}")
     resume_prompt_prefix=""
     if [[ "$target_kind" == "cursor" ]]; then
         local rule_name="$target_role"
         [[ "$target_role" == "pm" ]] && rule_name="pm-trio"
-        # Sin prompt posicional: herdr registra el name y el relevo va después
-        # con `agent prompt` (mismo arranque en 2 pasos que start y review).
-        resume_agent_args=(--yolo --trust --workspace "$work_dir" --add-dir "$project_dir")
         resume_prompt_prefix="$(trio_cursor_rule_ref "$rule_name") "
-    else
-        resume_agent_args=(--agent "${target_role_upper}-${project_name}")
-        if [[ -n "$repo_path" ]]; then
-            resume_agent_args+=(--add-dir "$project_dir")
-        fi
     fi
 }
 

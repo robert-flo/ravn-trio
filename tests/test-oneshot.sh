@@ -17,7 +17,7 @@ fallo() { echo "FALLO: $*" >&2; exit 1; }
 out="$("$aqui/pj-trio" --dry-run "$tmp/pj-demo" 42 --repo "$tmp/miembro" --oneshot 2>&1)"
 
 grep -q 'herdr agent start "os-miembro-42"' <<<"$out" || fallo "nombre de agente OS incorrecto"
-grep -q -- '--agent "OS-pj-demo"' <<<"$out" || fallo "agente OS-<proyecto> incorrecto"
+grep -q -- '--dangerously-skip-permissions --agent "OS-pj-demo"' <<<"$out" || fallo "OS con agy debe incluir --dangerously-skip-permissions y --agent OS-<proyecto>: $out"
 grep -q 'herdr tab rename "<id_tab_os>" os' <<<"$out" || fallo "no renombró tab a os"
 grep -q 'herdr pane rename "<id_pane_os>" "OS-42"' <<<"$out" || fallo "no renombró pane a OS-42"
 grep -q 'Kinds: OS=' <<<"$out" || fallo "no reportó Kinds: OS="
