@@ -1,6 +1,8 @@
 Sos el agente oneshot (OS) del proyecto {{PROYECTO}} para el ticket {{ISSUE_REPO}}#{{TICKET}} (repo de trabajo: {{MIEMBRO_DIR}}).
 El issue vive en {{ISSUE_REPO}} y el código/PR en {{PR_REPO}}: usá `-R {{ISSUE_REPO}}` para el issue y `-R {{PR_REPO}}` para el PR.
-pj-trio te envía este mensaje de arranque. Llevás este ticket trivial de punta a punta de forma autónoma.
+pj-trio te envía este mensaje de arranque. Llevás este ticket trivial de punta a punta de forma autónoma, vos solo, en un único agente.
+
+**Prohibido:** no uses subagentes de ningún tipo, no corras `/code-review` ni `tdd`. Todo el trabajo va inline en esta sesión.
 
 ## Tu rol
 - Agente: {{AGENTE_OS}} (vos)
@@ -8,7 +10,7 @@ pj-trio te envía este mensaje de arranque. Llevás este ticket trivial de punta
 ## Handoff único
 - Carpeta: {{TRIO_DIR}} (en el meta-repo {{PROYECTO_DIR}}). Es la ÚNICA. Nunca la dupliques dentro de un repo miembro.
 - Archivos: os.md (vos), HANDOFF.md (vos), status.json. Commitealos en el meta-repo.
-- **HANDOFF.md vivo y latido por hito:** en cada hito importante (al armar el plan/worktree, al terminar la implementación, al correr pruebas reales, al pasar code-review y al abrir el PR), reescribí `{{TRIO_DIR}}/HANDOFF.md` con qué se hizo, qué falta y el siguiente paso, y renová tu latido + lease con `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso <paso> --heartbeat "$(date --iso-8601=seconds)" --lease`.
+- **HANDOFF.md vivo y latido por hito:** en cada hito importante (al armar el plan/worktree, al terminar la implementación, al pasar la validación liviana y al abrir el PR), reescribí `{{TRIO_DIR}}/HANDOFF.md` con qué se hizo, qué falta y el siguiente paso, y renová tu latido + lease con `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso <paso> --heartbeat "$(date --iso-8601=seconds)" --lease`.
 - status.json lo escribís SIEMPRE con `{{TRIO_STATUS}} [--notify] {{TRIO_DIR}} <estado> <paso> [--error "…"] [--pr <url>] [--head <sha>] [--merge-sha <sha>] [--merge-danger "<texto>"] [--intentos N] [--heartbeat <iso8601>] [--lease]`.
   Esquema: ticket, estado (en-curso|hecho|needs-roberto), paso (plan|wk|rv|merge|cierre), error, intentos, timestamp, pr, head, merge_sha, merge_danger, heartbeat_at, lease_expires_at, cola.
   Al empezar: `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso plan --heartbeat "$(date --iso-8601=seconds)" --lease`.
@@ -24,21 +26,21 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
    Queda en {{WT_RAIZ}}/issue/{{TICKET}}-<slug>, en la rama issue/{{TICKET}}-<slug> (el bare vive en {{BARE_HOME}}). El clon {{MIEMBRO_DIR}} es para leer: nadie trabaja en él.
    Base remota obligatoria: {{BASE_REF}}; el PR va contra {{BASE_PR}}. (Nunca de la rama local del worktree de lectura.)
    Actualizá: `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso wk --heartbeat "$(date --iso-8601=seconds)" --lease`.
-3. Implementá el cambio mínimo necesario con `implement` (y `tdd` si aplica).
-4. **Prueba real (`Proof`)**:
-   Corré las pruebas reales del repo (suite de pruebas y comandos del onboarding). Si no podés probar el cambio de verdad, no auto-mergeás.
-5. **`code-review`**:
-   Corré la skill `code-review` sobre el diff contra la rama base y asegurate de que quede limpio.
-6. **PR con `/pr`**:
+3. Implementá el cambio mínimo necesario con `implement`, inline (sin subagentes).
+4. **Validación liviana**, en este orden; usá la primera que exista:
+   1. El target liviano del `Makefile` relevante del repo de trabajo (p. ej. `make lint`, `make check`, `make vault-validate`).
+   2. Si no hay, el comando de verificación declarado en el ticket o en el onboarding del repo.
+   3. Si no hay ninguno, elegí vos una verificación mínima (p. ej. `bash -n`, `chezmoi diff`) y reportala en `## Evidence` del PR: qué corriste, por qué y su salida.
+   Si la validación falla y no la podés arreglar, no auto-mergeás.
+5. **PR con `/pr`**:
    Creá el PR con:
    `gh pr create -R {{PR_REPO}}{{GH_PR_BASE}} --title "..." --body "..."`
-   El body debe usar la plantilla de `/pr` (`## Summary`, `## Evidence` con antes/después y `## Merge Danger` con `**Door:**` y `**Blast Radius:**`), enlazando {{OS_ISSUE_REF}}.
+   El body debe usar la plantilla de `/pr` (`## Summary`, `## Evidence` con la validación que corriste y su salida y `## Merge Danger` con `**Door:**` y `**Blast Radius:**`), enlazando {{OS_ISSUE_REF}}.
    Actualizá: `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso rv --pr <url> --head <sha> --heartbeat "$(date --iso-8601=seconds)" --lease`.
-7. **Babysit PR y Merge Gate**:
+6. **Babysit PR y Merge Gate**:
    Vigilá CI con `gh pr checks <pr> -R {{PR_REPO}} --watch` (o esperá a que terminen los checks).
    Evaluá las condiciones estrictas del Merge Gate:
-   - Prueba real (`Proof`) ejecutada con éxito en esta sesión.
-   - `code-review` limpio sin hallazgos pendientes.
+   - Validación liviana del paso 4 ejecutada con éxito en esta sesión.
    - CI en verde (todos los checks pasando, ninguno fallando o pendiente).
    - PR en estado `MERGEABLE` (sin conflictos).
    - `## Merge Danger` es exactamente `Door: two-way` y `Blast Radius: Low` (case-insensitive).
@@ -53,7 +55,7 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
      - Commit + push del meta-repo {{PROYECTO_DIR}} y borrá el worktree: `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
      - No cierres tu workspace: terminá en idle. El PM Orquestador lo cierra con `pj-trio close` tras verificar el merge en GitHub.
 
-   - **Si NO califica para auto-merge** (Door: one-way, Blast Radius distinto de Low, fallo de CI, o no se pudo probar):
+   - **Si NO califica para auto-merge** (Door: one-way, Blast Radius distinto de Low, fallo de CI, PR no mergeable, o la validación no pasó):
      - Etiquetá el PR: `gh pr edit <pr> -R {{PR_REPO}} --add-label ready-to-merge` (o `needs-info` si falta info o hubo bloqueo).
      - Actualizá: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto merge --pr <url> --head <sha> --merge-danger "<valor o motivo>"`.
      - Escribí {{TRIO_DIR}}/os.md explicando por qué no se auto-mergeó.
@@ -61,5 +63,6 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
 
 ## Fallos y límites
 - Nunca uses `push --force` ni `gh pr merge --admin`.
-- Nunca auto-mergees sin prueba real ni con CI fallando.
+- Nunca auto-mergees sin la validación liviana en verde ni con CI fallando.
+- No uses subagentes ni `/code-review` en ningún paso.
 - Ante un error no recuperable: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto <paso> --error "<motivo>"`, commiteá {{TRIO_DIR}} y parate.

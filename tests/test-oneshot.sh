@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Los patrones literales con backticks del prompt van entre comillas simples a propósito.
+# shellcheck disable=SC2016
 # Pruebas de pj-trio con flag --oneshot: dry-run, kickoff, fleet y watch.
 set -euo pipefail
 
@@ -52,6 +54,21 @@ linea_br="$(grep -n 'branch -D issue/42-' <<<"$k" | head -n1 | cut -d: -f1)"
 [[ -n "$linea_wt" && -n "$linea_br" ]] || fallo "el prompt de OS no borra la rama local tras worktree remove"
 (( linea_br >= linea_wt )) || fallo "el borrado de la rama local debe ir después de worktree remove"
 grep -qE "git -C [^ ]+ branch -D issue/42-<slug>" <<<"$k" || fallo "branch -D no apunta a la raíz de worktrees: $(grep 'branch -D' <<<"$k")"
+
+K="$k"
+# HR-CLAVIS / ravn-trio#88: OS quirúrgico, sin tdd ni /code-review ni subagentes.
+if grep -qE 'Corré la skill `code-review`|`code-review` limpio|pasar code-review|y `tdd` si aplica|Prueba real' <<<"$K"; then
+    fallo "el prompt de OS todavía instruye tdd, code-review o Prueba real"
+fi
+grep -q 'no uses subagentes de ningún tipo, no corras `/code-review` ni `tdd`' <<<"$K" || fallo "el prompt de OS no prohíbe subagentes, /code-review ni tdd"
+grep -q 'target liviano del `Makefile`' <<<"$K" || fallo "falta nivel 1 de validación (Makefile)"
+grep -q 'comando de verificación declarado en el ticket o en el onboarding' <<<"$K" || fallo "falta nivel 2 de validación (ticket/onboarding)"
+grep -qE 'verificación mínima .*reportala en `## Evidence`' <<<"$K" || fallo "falta nivel 3 de validación reportado en ## Evidence"
+grep -q 'ravn-wt create' <<<"$K" || fallo "falta worktree con ravn-wt"
+grep -q 'sin trailers `Co-authored-by`' <<<"$K" || fallo "falta identidad git sin trailers"
+grep -q 'needs-roberto' <<<"$K" || fallo "falta escalado a needs-roberto"
+grep -q 'gh pr checks' <<<"$K" || fallo "falta espera de CI"
+grep -q 'Nunca uses `push --force` ni `gh pr merge --admin`' <<<"$K" || fallo "falta prohibición de --force/--admin"
 
 # 3. subcomando kickoff con --oneshot
 k2="$("$aqui/pj-trio" kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro" --oneshot)"
