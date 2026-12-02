@@ -169,6 +169,14 @@ _fleet_inspeccionar_agente_herdr() {
     os) rol="os" ;;
     *) rol="pm" ;;
   esac
+  # En dúo (#103) los pasos los sostienen PM y OS: el paso wk lo lleva el OS y
+  # el resto (rv incluida, que es la revisión en línea del PM) queda en el PM.
+  if [[ "$fleet_modo" == "duo" ]]; then
+    case "$paso" in
+      wk) rol="os" ;;
+      *) rol="pm" ;;
+    esac
+  fi
 
   local -a candidates=()
   candidates+=("$(nombre_agente "$rol")")
@@ -397,6 +405,7 @@ for status_file in "${status_files[@]}"; do
 
   estado="$(jq -r '.estado // ""' <<<"$raw_status")"
   paso="$(jq -r '.paso // ""' <<<"$raw_status")"
+  fleet_modo="$(jq -r '.modo // ""' <<<"$raw_status")"
   owner_hint="$(jq -r '.owner // ""' <<<"$raw_status")"
   sess_hint="$(jq -r '.session // ""' <<<"$raw_status")"
   wt_hint="$(jq -r '.worktree // ""' <<<"$raw_status")"
@@ -507,6 +516,7 @@ for status_file in "${status_files[@]}"; do
       clave: $clave,
       ticket: ($s.ticket // $clave),
       estado: ($s.estado // ""),
+      modo: ($s.modo // ""),
       estado_real: $estado_real,
       paso: ($s.paso // ""),
       step: $step,
@@ -533,7 +543,8 @@ for status_file in "${status_files[@]}"; do
 done
 
 if [[ "$json_out" -eq 1 ]]; then
-  jq '.' <<<"$items_json"
+  # El modo se omite en un oneshot (sin campo en status.json): se borra la clave vacía.
+  jq 'map(if .modo == "" then del(.modo) else . end)' <<<"$items_json"
   exit 0
 fi
 

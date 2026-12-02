@@ -40,7 +40,7 @@ STUB
 chmod +x "$tmp/bin/gh"
 
 # 1. Modo spec por flag explícito --spec
-k_flag="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --spec "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
+k_flag="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --hard --spec "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
 grep -q '{{' <<<"$k_flag" && fallo "quedan placeholders con --spec"
 grep -q '/implement-spec' <<<"$k_flag" || fallo "modo spec debe instruir /implement-spec al WK"
 grep -q '/code-review' <<<"$k_flag" || fallo "modo spec debe instruir /code-review por sub-issue"
@@ -48,16 +48,16 @@ grep -q 'APRUEBO <sha>' <<<"$k_flag" || fallo "modo spec debe conservar paso RV 
 grep -q 'Merge Danger' <<<"$k_flag" || fallo "modo spec debe evaluar Merge Danger"
 
 # 2. Modo spec por detección automática vía etiqueta 'spec' en gh issue view
-k_auto="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff "$tmp/pj-demo" 99 --repo "$tmp/miembro")"
+k_auto="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --hard "$tmp/pj-demo" 99 --repo "$tmp/miembro")"
 grep -q '/implement-spec' <<<"$k_auto" || fallo "autodetect con etiqueta spec debe activar modo spec"
 
 # 3. Sin etiqueta 'spec' ni --spec: mantiene modo unitario normal
-k_unit="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
+k_unit="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --hard "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
 grep -q '/implement-spec' <<<"$k_unit" && fallo "ticket unitario no debe activar modo spec"
 grep -q 'ravn-wt create' <<<"$k_unit" || fallo "ticket unitario debe mantener flujo de worktree único"
 
 # 4. Compatibilidad con --spec + --base y rechazo de --spec --oneshot
-k_base="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --spec "$tmp/pj-demo" 42 --repo "$tmp/miembro" --base 116-spec)"
+k_base="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --hard --spec "$tmp/pj-demo" 42 --repo "$tmp/miembro" --base 116-spec)"
 grep -q 'origin/116-spec' <<<"$k_base" || fallo "--spec con --base debe respetar la base explícita"
 grep -q 'specs/42-<slug>' <<<"$k_base" || fallo "--spec con --base debe usar la rama del spec specs/42-<slug>"
 grep -q -- "--base '116-spec'" <<<"$k_base" || fallo "--spec con --base debe apuntar el PR final a 116-spec"

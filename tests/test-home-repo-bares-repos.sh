@@ -34,7 +34,7 @@ for mode in "" "--oneshot"; do
         || fallo "falta ravn-wt clone en preparación ($mode): $k"
     grep -q "ravn-wt create -r $central/repos/miembro " <<<"$k" \
         || fallo "WT_RAIZ no apunta a $central/repos/miembro ($mode): $k"
-    grep -q "el bare vive en $central/.bare" <<<"$k" \
+    grep -qE "bare (en|vive en) $central/\.bare" <<<"$k" \
         || fallo "no documenta bare en $central/.bare ($mode)"
     if grep -v "$aqui" <<<"$k" | grep -qE '/z/bare|/z/repos'; then
         fallo "no debe referenciar /z/bare ni /z/repos ($mode)"
@@ -71,7 +71,7 @@ grep -q "ravn-wt create -r $central/repos/otro " <<<"$k_norm" \
 k_ovr="$(BARE_HOME="$tmp/custom-bare" WORKTREES_HOME="$tmp/custom-wt" "$aqui/pj-trio" --print-kickoff "$hr" 140 --repo "$hr/miembro")"
 grep -q "ravn-wt create -r $tmp/custom-wt/miembro " <<<"$k_ovr" \
     || fallo "override WORKTREES_HOME no respetado en WT_RAIZ: $k_ovr"
-grep -q "el bare vive en $tmp/custom-bare" <<<"$k_ovr" \
+grep -qE "bare (en|vive en) $tmp/custom-bare" <<<"$k_ovr" \
     || fallo "override BARE_HOME no respetado: $k_ovr"
 
 echo "OK centralización única bares y repos"

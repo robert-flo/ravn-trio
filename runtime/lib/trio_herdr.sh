@@ -90,6 +90,8 @@ enviar_kickoff() {
     fi
     local -a status_session_args=()
     [[ -n "${herdr_session:-}" ]] && status_session_args=(--session "$herdr_session")
+    local -a modo_args=()
+    [[ -n "${trio_modo:-}" ]] && modo_args=(--modo "$trio_modo")
 
     if [[ "$kickoff" -eq 0 ]]; then
         # --no-kickoff: el arranque y el status.json inicial quedan escritos
@@ -97,7 +99,7 @@ enviar_kickoff() {
         local kickoff_manual="${trio_dir}/kickoff.md"
         if [[ "$dry_run" -eq 1 ]]; then
             echo "[dry-run] escribir ${kickoff_manual} (--no-kickoff: sin herdr agent prompt)"
-            [[ -f "${trio_dir}/status.json" ]] || "$trio_status" --dry-run "${status_session_args[@]}" "$trio_dir" en-curso plan
+            [[ -f "${trio_dir}/status.json" ]] || "$trio_status" --dry-run "${status_session_args[@]}" "${modo_args[@]}" "$trio_dir" en-curso plan
             return 0
         fi
         mkdir -p "$trio_dir"
@@ -106,7 +108,7 @@ enviar_kickoff() {
         if [[ -f "${trio_dir}/status.json" ]]; then
             echo "status.json ya existía; se conserva (el agente retoma desde ahí)."
         else
-            "$trio_status" "${status_session_args[@]}" "$trio_dir" en-curso plan
+            "$trio_status" "${status_session_args[@]}" "${modo_args[@]}" "$trio_dir" en-curso plan
         fi
         return 0
     fi
@@ -128,7 +130,7 @@ enviar_kickoff() {
         else
             echo "[dry-run] herdr agent prompt \"$target_agent\" \"$texto\""
         fi
-        "$trio_status" --dry-run "${status_session_args[@]}" "$trio_dir" en-curso plan
+        "$trio_status" --dry-run "${status_session_args[@]}" "${modo_args[@]}" "$trio_dir" en-curso plan
         return 0
     fi
     if [[ ! -f "$kickoff_file" ]]; then
@@ -174,31 +176,45 @@ enviar_kickoff() {
         local err_kickoff="kickoff no procesado por ${target_agent} tras ${max_reintentos} reintentos (sigue idle con texto en prompt)"
         print_warn "${err_kickoff}; marco status.json como blocked." >&2
         print_info "Pegalo a mano: pj-trio --print-kickoff ${project_name} ${ticket}${repo_arg:+ --repo $repo_arg}${ticket_repo_arg:+ --ticket-repo $ticket_repo_arg}" >&2
-        "$trio_status" "${status_session_args[@]}" "$trio_dir" blocked plan --cola-de "$prompt_target" --error "$err_kickoff"
+        "$trio_status" "${status_session_args[@]}" "${modo_args[@]}" "$trio_dir" blocked plan --cola-de "$prompt_target" --error "$err_kickoff"
         return 0
     fi
     if [[ -f "${trio_dir}/status.json" ]]; then
         echo "status.json ya existía; se conserva (el agente retoma desde ahí)."
     else
-        "$trio_status" "${status_session_args[@]}" "$trio_dir" en-curso plan
+        "$trio_status" "${status_session_args[@]}" "${modo_args[@]}" "$trio_dir" en-curso plan
     fi
+}
+
+# 4a. Roles y kinds del modo en curso (fuente única): el dúo (default) arranca
+# PM y OS; --hard el trío completo (PM, WK y RV); --oneshot solo el OS.
+trio_roles_modo() {
+    if [[ "${modo_oneshot:-0}" -eq 1 ]]; then
+        echo "OS"
+    elif [[ "${modo_duo:-0}" -eq 1 ]]; then
+        echo "PM OS"
+    else
+        echo "PM WK RV"
+    fi
+}
+
+trio_kind_de_rol() {
+    case "$1" in
+        PM) echo "${PM_KIND:-}" ;;
+        WK) echo "${WK_KIND:-}" ;;
+        RV) echo "${RV_KIND:-}" ;;
+        OS) echo "${OS_KIND:-}" ;;
+    esac
 }
 
 # 5. Verificación de agentes disponibles para agy y cursor
 verificar_agentes_disponibles() {
-    local roles=(PM WK RV)
-    if [[ "${modo_oneshot:-0}" -eq 1 ]]; then
-        roles=(OS)
-    fi
+    local -a roles=()
+    read -ra roles <<< "$(trio_roles_modo)"
     local necesita_agy=0 necesita_cursor=0
     for role in "${roles[@]}"; do
         local k=""
-        case "$role" in
-            PM) k="$PM_KIND" ;;
-            WK) k="$WK_KIND" ;;
-            RV) k="$RV_KIND" ;;
-            OS) k="$OS_KIND" ;;
-        esac
+        k="$(trio_kind_de_rol "$role")"
         case "$k" in
             agy) necesita_agy=1 ;;
             cursor) necesita_cursor=1 ;;
@@ -218,12 +234,7 @@ verificar_agentes_disponibles() {
             available_agents="$(agy agents 2>/dev/null || true)"
             for role in "${roles[@]}"; do
                 local k=""
-                case "$role" in
-                    PM) k="$PM_KIND" ;;
-                    WK) k="$WK_KIND" ;;
-                    RV) k="$RV_KIND" ;;
-                    OS) k="$OS_KIND" ;;
-                esac
+                k="$(trio_kind_de_rol "$role")"
                 if [[ "$k" == agy ]]; then
                     local expected="${role}-${project_name}"
                     if ! echo "$available_agents" | grep -Fxq "$expected"; then
@@ -252,18 +263,11 @@ verificar_agentes_disponibles() {
 # 6. Instalación idempotente de integraciones de herdr
 instalar_integraciones() {
     local kinds=()
-    local roles=(PM WK RV)
-    if [[ "${modo_oneshot:-0}" -eq 1 ]]; then
-        roles=(OS)
-    fi
+    local -a roles=()
+    read -ra roles <<< "$(trio_roles_modo)"
     for role in "${roles[@]}"; do
         local k=""
-        case "$role" in
-            PM) k="$PM_KIND" ;;
-            WK) k="$WK_KIND" ;;
-            RV) k="$RV_KIND" ;;
-            OS) k="$OS_KIND" ;;
-        esac
+        k="$(trio_kind_de_rol "$role")"
         [[ -z "$k" ]] && continue
         local target="$k"
         if [[ "$k" == agy && -n "${TRIO_HERDR_INTEGRATION_AGY:-}" ]]; then

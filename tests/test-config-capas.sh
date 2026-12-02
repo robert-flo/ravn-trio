@@ -12,7 +12,7 @@ mkdir -p "$tmp/zt" "$tmp/share" "$tmp/pj-demo/.trio"
 export TRIO_SHARE_DIR="$tmp/share" TRIO_OVERRIDE_DIR="$tmp/zt" PATH="/usr/bin:/bin"
 unset PJ_TRIO_CONFIG
 
-kinds() { "$aqui/pj-trio" --dry-run "$tmp/pj-demo" 7 2>&1; }
+kinds() { "$aqui/pj-trio" --dry-run --hard "$tmp/pj-demo" 7 2>&1; }
 
 out="$(kinds)"
 grep -q "trio.conf.example" <<<"$out" || fallo "sin capas usa trio.conf.example"

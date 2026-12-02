@@ -112,7 +112,7 @@ chmod +x "$tmp/bin/herdr"
 # 1. Primer prompt queda atascado en `>`, Ctrl+U limpia y el 2do intento muestra Generating... -> en-curso.
 export STUB_DIR="$tmp/s_retry"
 mkdir -p "$STUB_DIR"
-STUB_ACCEPT_ON_ATTEMPT=2 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null 2>"$tmp/err1"
+STUB_ACCEPT_ON_ATTEMPT=2 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" >/dev/null 2>"$tmp/err1"
 
 [[ "$(cat "$STUB_DIR/prompt_count")" -eq 2 ]] || fallo "debía reintentar una vez (prompt_count=$(cat "$STUB_DIR/prompt_count"))"
 grep -q '^agent send-keys pm-miembro-42 ctrl+u$' "$STUB_DIR/herdr_calls.log" \
@@ -128,7 +128,7 @@ jq -e '.estado == "en-curso" and .paso == "plan"' "$pj/.trio/miembro-42/status.j
 rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s_wait"
 mkdir -p "$STUB_DIR"
-STUB_WAIT_WORKING=1 STUB_ACCEPT_ON_ATTEMPT=99 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+STUB_WAIT_WORKING=1 STUB_ACCEPT_ON_ATTEMPT=99 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 [[ "$(cat "$STUB_DIR/prompt_count")" -eq 1 ]] || fallo "con working confirmado no debía reintentar (prompt_count=$(cat "$STUB_DIR/prompt_count"))"
 if grep -q 'send-keys' "$STUB_DIR/herdr_calls.log"; then
   fallo "con working confirmado no debía mandar ctrl+u"
@@ -139,7 +139,7 @@ jq -e '.estado == "en-curso"' "$pj/.trio/miembro-42/status.json" >/dev/null || f
 rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s_blocked"
 mkdir -p "$STUB_DIR"
-STUB_ACCEPT_ON_ATTEMPT=99 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null 2>"$tmp/err2"
+STUB_ACCEPT_ON_ATTEMPT=99 PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" >/dev/null 2>"$tmp/err2"
 
 [[ "$(cat "$STUB_DIR/prompt_count")" -eq 3 ]] || fallo "debía intentar 1 inicial + 2 reintentos (prompt_count=$(cat "$STUB_DIR/prompt_count"))"
 [[ "$(grep -c '^agent send-keys pm-miembro-42 ctrl+u$' "$STUB_DIR/herdr_calls.log")" -eq 2 ]] \

@@ -53,7 +53,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp/pj-demo"
 git init -q "$tmp/miembro"
-k="$(PJ_TRIO_CONFIG="$aqui/trio.conf.example" TRIO_SHARE_DIR="$tmp/noexiste" "$aqui/pj-trio" --print-kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
+k="$(PJ_TRIO_CONFIG="$aqui/trio.conf.example" TRIO_SHARE_DIR="$tmp/noexiste" "$aqui/pj-trio" --print-kickoff --hard "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
 grep -q '{{' <<<"$k" && fallo "quedan placeholders sin sustituir en kickoff"
 grep -qF 'trio pj-demo/miembro#42' <<<"$k" || fallo "{{WORKSPACE_NOMBRE}} no se sustituyó en kickoff"
 

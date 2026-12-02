@@ -1146,8 +1146,8 @@ cat > "$pj_sess/.trio/ravn-trio-31/status.json" <<EOF
 EOF
 : > "$herdr_notif_log"
 rc_loop=0
-out_loop="$(PATH="$tmp/bin_notif:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --loop --timeout 2 --json)" || rc_loop=$?
-[[ "$rc_loop" -eq 124 ]] || fallo "--loop debía seguir hasta --timeout 2 (exit 124), obtuve rc=$rc_loop ($out_loop)"
+out_loop="$(PATH="$tmp/bin_notif:$PATH" "$aqui/pj-trio" watch "$pj_sess" --ticket ravn-trio-31 --loop --timeout 6 --json)" || rc_loop=$?
+[[ "$rc_loop" -eq 124 ]] || fallo "--loop debía seguir hasta --timeout 6 (exit 124), obtuve rc=$rc_loop ($out_loop)"
 grep -q '"estado_real": "colgado"' <<<"$out_loop" || fallo "--loop no emitió primer evento (colgado): $out_loop"
 grep -q '"estado": "hecho"' <<<"$out_loop" || fallo "--loop no emitió segundo evento (hecho): $out_loop"
 grep -qF -- 'pj-trio watch: ravn-trio-31 (colgado)' "$herdr_notif_log" || fallo "--loop no notificó colgado con herdr notification show: $(cat "$herdr_notif_log")"

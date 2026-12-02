@@ -13,20 +13,20 @@ export PATH="/usr/bin:/bin"
 
 fallo() { echo "FALLO: $*" >&2; exit 1; }
 
-out="$("$aqui/pj-trio" --dry-run "$tmp/pj-demo" 42 --repo "$tmp/miembro" 2>&1)"
+out="$("$aqui/pj-trio" --dry-run --hard "$tmp/pj-demo" 42 --repo "$tmp/miembro" 2>&1)"
 grep -q 'herdr agent start "pm-miembro-42"' <<<"$out" || fallo "nombre de agente por proyecto y ticket"
 grep -q -- '--dangerously-skip-permissions --agent "PM-pj-demo"' <<<"$out" || fallo "PM con agy debe incluir --dangerously-skip-permissions"
 if grep -q -- 'herdr agent start "pm-miembro-42".* -i ' <<<"$out"; then
     fallo "PM con agy no debe llevar -i al arrancar"
 fi
 grep -q 'herdr agent prompt "pm-miembro-42" "Lee y segui al pie de la letra las instrucciones de arranque del archivo ' <<<"$out" || fallo "arranque vía herdr agent prompt"
-out43="$("$aqui/pj-trio" --dry-run "$tmp/pj-demo" 43 --repo "$tmp/miembro" 2>&1)"
+out43="$("$aqui/pj-trio" --dry-run --hard "$tmp/pj-demo" 43 --repo "$tmp/miembro" 2>&1)"
 grep -q 'herdr agent start "pm-miembro-43"' <<<"$out43" || fallo "otro ticket del mismo proyecto usa otro nombre"
 grep -q "config user.email \"25asab015@ujmd.edu.sv\"" <<<"$out" || fallo "identidad git"
 [[ ! -e "$tmp/pj-demo/.trio" ]] || fallo "--dry-run escribió .trio"
 [[ -z "$(git -C "$tmp/pj-demo" config --local user.email || true)" ]] || fallo "--dry-run tocó git config"
 
-k="$("$aqui/pj-trio" --print-kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
+k="$("$aqui/pj-trio" --print-kickoff --hard "$tmp/pj-demo" 42 --repo "$tmp/miembro")"
 grep -q '{{' <<<"$k" && fallo "quedan placeholders"
 grep -q "$tmp/pj-demo/.trio/miembro-42" <<<"$k" || fallo "carpeta de handoff"
 grep -q 'herdr agent prompt wk-miembro-42' <<<"$k" || fallo "PM no pinguea a WK"
