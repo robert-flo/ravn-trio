@@ -146,7 +146,7 @@ if grep -qE "^session (stop|delete)" "$HERDR_LOG"; then
 fi
 
 # 6. El prompt del PM cierra solo el workspace y no elimina la sesión
-k_spec="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --spec "$pj" 123)"
+k_spec="$(PATH="$tmp/bin:/usr/bin:/bin" "$aqui/pj-trio" --print-kickoff --hard --spec "$pj" 123)"
 grep -q 'herdr workspace close' <<<"$k_spec" || fallo "el prompt del PM debe cerrar su workspace"
 grep -q 'sin detener ni eliminar la sesión' <<<"$k_spec" || fallo "el prompt del PM debe aclarar que no elimina la sesión"
 if grep -q 'herdr session delete' <<<"$k_spec"; then

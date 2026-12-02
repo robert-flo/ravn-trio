@@ -18,7 +18,7 @@ git init -q -b main "$tmp/miembro"
 git -C "$tmp/miembro" remote add origin "https://github.com/robert-flo/miembro.git"
 
 # 1. Con --repo miembro --ticket-repo robert-flo/HR-CLAVIS (PM y kickoff)
-k="$("$aqui/pj-trio" --print-kickoff "$tmp/HR-CLAVIS" 98 --repo "$tmp/miembro" --ticket-repo robert-flo/HR-CLAVIS)"
+k="$("$aqui/pj-trio" --print-kickoff --hard "$tmp/HR-CLAVIS" 98 --repo "$tmp/miembro" --ticket-repo robert-flo/HR-CLAVIS)"
 grep -q '{{' <<<"$k" && fallo "quedan placeholders en PM kickoff con --ticket-repo"
 grep -qF 'gh issue view 98 -R robert-flo/HR-CLAVIS --comments' <<<"$k" || fallo "falta -R robert-flo/HR-CLAVIS en gh issue view"
 grep -qF 'gh pr create -R robert-flo/miembro' <<<"$k" || fallo "falta -R robert-flo/miembro en gh pr create"
@@ -26,6 +26,13 @@ grep -qF 'gh pr merge <pr> -R robert-flo/miembro' <<<"$k" || fallo "falta -R rob
 grep -qF 'gh pr view <pr> -R robert-flo/miembro' <<<"$k" || fallo "falta -R robert-flo/miembro en gh pr view"
 grep -qF 'gh issue edit 98 -R robert-flo/HR-CLAVIS' <<<"$k" || fallo "falta -R robert-flo/HR-CLAVIS en gh issue edit"
 grep -qF 'robert-flo/HR-CLAVIS#98' <<<"$k" || fallo "falta referencia robert-flo/HR-CLAVIS#98 en encargo al WK"
+
+# En dúo (por defecto) el PM encarga al OS; los repos separados tienen que llegar igual.
+kd="$("$aqui/pj-trio" --print-kickoff "$tmp/HR-CLAVIS" 98 --repo "$tmp/miembro" --ticket-repo robert-flo/HR-CLAVIS)"
+grep -q '{{' <<<"$kd" && fallo "quedan placeholders en PM kickoff dúo con --ticket-repo"
+grep -qF 'gh issue view 98 -R robert-flo/HR-CLAVIS --comments' <<<"$kd" || fallo "dúo: falta -R robert-flo/HR-CLAVIS en gh issue view"
+grep -qF 'gh pr create -R robert-flo/miembro' <<<"$kd" || fallo "dúo: falta -R robert-flo/miembro en gh pr create"
+grep -qF 'robert-flo/HR-CLAVIS#98' <<<"$kd" || fallo "dúo: falta referencia robert-flo/HR-CLAVIS#98 en encargo al OS"
 
 # 2. Subcomando kickoff con --ticket-repo= y --oneshot
 ko="$("$aqui/pj-trio" kickoff "$tmp/HR-CLAVIS" 98 --repo "$tmp/miembro" --ticket-repo=robert-flo/HR-CLAVIS --oneshot)"
@@ -41,11 +48,16 @@ grep -qF 'robert-flo/HR-CLAVIS' <<<"$dry" || fallo "dry-run no muestra issue rep
 grep -qF 'robert-flo/miembro' <<<"$dry" || fallo "dry-run no muestra PR repo"
 
 # 4. Retrocompatibilidad: sin --ticket-repo, ISSUE_REPO == PR_REPO
-k_compat="$("$aqui/pj-trio" --print-kickoff "$tmp/HR-CLAVIS" 42 --repo "$tmp/miembro")"
+k_compat="$("$aqui/pj-trio" --print-kickoff --hard "$tmp/HR-CLAVIS" 42 --repo "$tmp/miembro")"
 grep -q '{{' <<<"$k_compat" && fallo "quedan placeholders sin --ticket-repo"
 grep -qF 'gh issue view 42 -R robert-flo/miembro --comments' <<<"$k_compat" || fallo "compat: issue view debe usar robert-flo/miembro"
 grep -qF 'gh pr create -R robert-flo/miembro' <<<"$k_compat" || fallo "compat: pr create debe usar robert-flo/miembro"
 grep -qF 'gh pr merge <pr> -R robert-flo/miembro' <<<"$k_compat" || fallo "compat: pr merge debe usar robert-flo/miembro"
+
+kd_compat="$("$aqui/pj-trio" --print-kickoff "$tmp/HR-CLAVIS" 42 --repo "$tmp/miembro")"
+grep -q '{{' <<<"$kd_compat" && fallo "quedan placeholders en PM kickoff dúo sin --ticket-repo"
+grep -qF 'gh issue view 42 -R robert-flo/miembro --comments' <<<"$kd_compat" || fallo "compat dúo: issue view debe usar robert-flo/miembro"
+grep -qF 'gh pr create -R robert-flo/miembro' <<<"$kd_compat" || fallo "compat dúo: pr create debe usar robert-flo/miembro"
 
 # 5. Caso negativo: --ticket-repo inválido falla rápido sin tocar disco, herdr ni red
 mkdir -p "$tmp/bin"

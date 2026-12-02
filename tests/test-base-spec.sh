@@ -24,7 +24,7 @@ git init -q "$tmp/pj-demo"
 kickoff() { "$aqui/pj-trio" --print-kickoff "$tmp/pj-demo" 42 --repo "$tmp/miembro" "$@"; }
 
 # Trivial: origin/HEAD, PR a la rama por defecto y gh pr create sin --base.
-k="$(kickoff)"
+k="$(kickoff --hard)"
 grep -q '{{' <<<"$k" && fallo "quedan placeholders sin --base"
 grep -qE "ravn-wt create -r [^ ]+/miembro -B 'origin/HEAD' -b issue/42-<slug> -p '' issue/42-<slug>\`" <<<"$k" \
   || fallo "sin --base el worktree debería salir de 'origin/HEAD'"
@@ -37,7 +37,7 @@ grep -q 'abrí el PR contra la rama por defecto con: gh pr create -R [^ ]* (más
 # Sub-issue: origin/<rama del spec>, PR contra ella con gh pr create --base.
 for arg in "--base spec/12-login" "--base origin/spec/12-login" "--base=spec/12-login"; do
   # shellcheck disable=SC2086 # arg lleva opción y valor a propósito.
-  k="$(kickoff $arg)"
+  k="$(kickoff --hard $arg)"
   grep -q '{{' <<<"$k" && fallo "quedan placeholders con $arg"
   grep -qE "ravn-wt create -r [^ ]+/miembro -B 'origin/spec/12-login' -b issue/42-<slug> -p '' issue/42-<slug>\`" <<<"$k" \
     || fallo "con $arg el worktree debería salir de 'origin/spec/12-login'"

@@ -30,7 +30,7 @@ source "$PROJECT_DIR/lib/trio_agy.sh"
 
 mostrar_uso() {
     cat <<'EOF'
-Uso: pj-trio [start] [--dry-run] [--no-kickoff] [--print-kickoff] [--spec] [--oneshot] [--kind <agy|cursor>] <proyecto> <ticket> [--repo <miembro>] [--ticket-repo <owner/repo>] [--base <rama>]
+Uso: pj-trio [start] [--dry-run] [--no-kickoff] [--print-kickoff] [--spec] [--hard] [--oneshot] [--kind <agy|cursor>] <proyecto> <ticket> [--repo <miembro>] [--ticket-repo <owner/repo>] [--base <rama>]
 
 Argumentos:
   <proyecto>        Ruta o nombre del proyecto meta (pj-*).
@@ -43,6 +43,8 @@ Opciones:
                     (también se activa automáticamente si el issue tiene etiqueta 'spec').
   --oneshot         Modo oneshot: crea un workspace con 1 sola pestaña (os)
                     para el agente OS-<proyecto> y ejecuta trio-os-prompt.md.
+  --hard            Modo duro: trío completo (PM, WK y RV), el comportamiento
+                    por defecto hasta la v0.2.x.
   --kind <kind>     Plataforma de los agentes: agy (default) o cursor.
   --repo <miembro>  Repositorio miembro del proyecto (hermano, subdirectorio o ruta).
                     Los agentes abren ahí; el meta-repo va por --add-dir.
@@ -66,6 +68,7 @@ kickoff=1
 print_kickoff=0
 modo_spec=0
 modo_oneshot=0
+modo_hard=0
 kind_arg=""
 repo_arg=""
 ticket_repo_arg=""
@@ -93,6 +96,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --oneshot)
             modo_oneshot=1
+            shift
+            ;;
+        --hard)
+            modo_hard=1
             shift
             ;;
         --kind)
@@ -191,6 +198,25 @@ if [[ "$modo_spec" -eq 1 && "$modo_oneshot" -eq 1 ]]; then
     exit 1
 fi
 
+if [[ "$modo_hard" -eq 1 && "$modo_oneshot" -eq 1 ]]; then
+    print_error "--hard y --oneshot no se pueden usar juntos: --hard abre el trío completo (PM, WK y RV) y --oneshot abre un solo agente OS." >&2
+    exit 1
+fi
+
+# Modo de arranque (una sola decisión, leída por todo el runtime): dúo (PM + OS)
+# por defecto; --hard el trío completo; --oneshot un solo OS. trio_modo es el
+# valor que trio-status escribe en status.json (vacío en oneshot, sin modo).
+modo_duo=0
+trio_modo=""
+if [[ "$modo_oneshot" -eq 1 ]]; then
+    :
+elif [[ "$modo_hard" -eq 1 ]]; then
+    trio_modo="hard"
+else
+    modo_duo=1
+    trio_modo="duo"
+fi
+
 if [[ "$ticket_repo_set" -eq 1 ]]; then
     if [[ ! "$ticket_repo_arg" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
         print_error "--ticket-repo: '$ticket_repo_arg' debe tener formato <owner/repo>." >&2
@@ -216,7 +242,7 @@ if [[ "$modo_oneshot" -eq 0 && "$modo_spec" -eq 0 && -n "${issue_repo:-}" ]] && 
         modo_spec=1
     fi
 fi
-if [[ "$modo_oneshot" -eq 0 && "$modo_spec" -eq 1 ]]; then
+if [[ "$modo_oneshot" -eq 0 && ( "$modo_spec" -eq 1 || "$modo_duo" -eq 1 ) ]]; then
     if [[ -f "${trio_dir}/status.json" ]]; then
         herdr_session="$(jq -r '.session // empty' "${trio_dir}/status.json" 2>/dev/null || true)"
     fi
@@ -265,6 +291,8 @@ if [[ "$dry_run" -eq 1 ]]; then
     echo "[dry-run] Configuración (capas, la última gana): $config_file"
     if [[ "$modo_oneshot" -eq 1 ]]; then
         echo "[dry-run] Kinds: OS='${OS_KIND}'"
+    elif [[ "$modo_duo" -eq 1 ]]; then
+        echo "[dry-run] Kinds: PM='${PM_KIND}' OS='${OS_KIND}'"
     else
         echo "[dry-run] Kinds: PM='${PM_KIND}' WK='${WK_KIND}' RV='${RV_KIND}'"
     fi
@@ -296,12 +324,17 @@ if [[ "$dry_run" -eq 1 ]]; then
         echo "[dry-run] $local_herdr_prefix workspace create --cwd \"$work_dir\" --label \"$ws_label\" --no-focus"
         echo "[dry-run] $local_herdr_prefix tab rename \"<id_tab_pm>\" pm"
         echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_pm>\" \"PM-${ticket}\""
-        echo "[dry-run] $local_herdr_prefix tab create --workspace \"<id_ws>\" --cwd \"$work_dir\" --label wk --no-focus"
-        echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_wk>\" \"WK-${ticket}\""
-        echo "[dry-run] $local_herdr_prefix tab create --workspace \"<id_ws>\" --cwd \"$work_dir\" --label rv --no-focus"
-        echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_rv>\" \"RV-${ticket}\""
+        if [[ "$modo_duo" -eq 1 ]]; then
+            echo "[dry-run] $local_herdr_prefix tab create --workspace \"<id_ws>\" --cwd \"$work_dir\" --label os --no-focus"
+            echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_os>\" \"OS-${ticket}\""
+        else
+            echo "[dry-run] $local_herdr_prefix tab create --workspace \"<id_ws>\" --cwd \"$work_dir\" --label wk --no-focus"
+            echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_wk>\" \"WK-${ticket}\""
+            echo "[dry-run] $local_herdr_prefix tab create --workspace \"<id_ws>\" --cwd \"$work_dir\" --label rv --no-focus"
+            echo "[dry-run] $local_herdr_prefix pane rename \"<id_pane_rv>\" \"RV-${ticket}\""
+        fi
 
-        for role in PM WK RV; do
+        for role in $(trio_roles_modo); do
             role_lower=$(echo "$role" | tr '[:upper:]' '[:lower:]')
             k=""
             an=""
@@ -309,6 +342,7 @@ if [[ "$dry_run" -eq 1 ]]; then
                 PM) k="$PM_KIND"; an="$agent_pm" ;;
                 WK) k="$WK_KIND"; an="$agent_wk" ;;
                 RV) k="$RV_KIND"; an="$agent_rv" ;;
+                OS) k="$OS_KIND"; an="$agent_os" ;;
             esac
             if [[ -n "$k" ]]; then
                 trio_construir_args_agente "$role" "$k"
@@ -335,6 +369,9 @@ if [[ "$dry_run" -eq 1 ]]; then
     echo "Tabs y roles:"
     if [[ "$modo_oneshot" -eq 1 ]]; then
         echo "  - os: OS-${ticket} ($agent_os) en <id_pane_os>"
+    elif [[ "$modo_duo" -eq 1 ]]; then
+        echo "  - pm: PM-${ticket} ($agent_pm) en <id_pane_pm>"
+        echo "  - os: OS-${ticket} ($agent_os) en <id_pane_os>"
     else
         echo "  - pm: PM-${ticket} ($agent_pm) en <id_pane_pm>"
         echo "  - wk: WK-${ticket} ($agent_wk) en <id_pane_wk>"
@@ -348,6 +385,53 @@ if [[ "$dry_run" -eq 1 ]]; then
     fi
     exit 0
 fi
+
+# 9a. Asegura la tab y el pane de un rol en el workspace abierto (reutilización).
+# Reutiliza la tab con ese label; con estilo fallback renombra la primera tab si
+# no hay ninguna con ese label (como hacia el PM el trío y el OS el oneshot);
+# con estilo nueva crea la tab si falta. Deja <label>_tab y <label>_pane.
+trio_asegurar_tab_rol() {
+    local label="$1" rol="$2" estilo="${3:-nueva}"
+    local -n tab_ref="${label}_tab"
+    local -n pane_ref="${label}_pane"
+    tab_ref="$(jq -r --arg l "$label" '.result.tabs[]? | select(.label == $l) | .tab_id' <<<"$tabs_json" | head -n 1)"
+    pane_ref=""
+    if [[ -z "$tab_ref" ]]; then
+        if [[ "$estilo" == "fallback" ]]; then
+            local first_tab
+            first_tab="$(jq -r '.result.tabs[0]?.tab_id // empty' <<<"$tabs_json")"
+            if [[ -n "$first_tab" ]]; then
+                tab_ref="$first_tab"
+                trio_herdr tab rename "$tab_ref" "$label" >/dev/null
+            fi
+        fi
+        if [[ -z "$tab_ref" ]]; then
+            local create_json err_msg
+            create_json="$(trio_herdr tab create --workspace "$ws_id" --cwd "$work_dir" --label "$label" --no-focus)"
+            if echo "$create_json" | jq -e '.error' >/dev/null 2>&1; then
+                err_msg="$(echo "$create_json" | jq -r '.error.message // .error.code')"
+                print_error "Error al crear tab ${label}: $err_msg" >&2
+                exit 1
+            fi
+            tab_ref="$(echo "$create_json" | jq -r '.result.tab.tab_id')"
+            pane_ref="$(echo "$create_json" | jq -r '.result.root_pane.pane_id')"
+        fi
+    fi
+    if [[ -z "$pane_ref" ]]; then
+        pane_ref="$(jq -r --arg t "$tab_ref" '.result.panes[]? | select(.tab_id == $t) | .pane_id' <<<"$panes_json" | head -n 1)"
+    fi
+    if [[ -n "$pane_ref" ]]; then
+        trio_herdr pane rename "$pane_ref" "${rol}-${ticket}" >/dev/null
+    fi
+    if [[ -z "$pane_ref" && -n "$tab_ref" ]]; then
+        local fresh_panes
+        fresh_panes="$(trio_herdr pane list --workspace "$ws_id")"
+        pane_ref="$(jq -r --arg t "$tab_ref" '.result.panes[]? | select(.tab_id == $t) | .pane_id' <<<"$fresh_panes" | head -n 1)"
+        if [[ -n "$pane_ref" ]]; then
+            trio_herdr pane rename "$pane_ref" "${rol}-${ticket}" >/dev/null
+        fi
+    fi
+}
 
 # 8. Verificación de herdr
 if ! command -v herdr >/dev/null 2>&1; then
@@ -437,6 +521,58 @@ EOF
     exit 0
 fi
 
+# 10b. Dúo por defecto: dos pestañas (pm y os) y agentes PM y OS, sin WK ni RV.
+if [[ "$modo_duo" -eq 1 ]]; then
+    if [[ -n "$existing_ws_id" ]]; then
+        ws_id="$existing_ws_id"
+        tabs_json="$(trio_herdr tab list --workspace "$ws_id")"
+        panes_json="$(trio_herdr pane list --workspace "$ws_id")"
+        trio_asegurar_tab_rol pm PM fallback
+        trio_asegurar_tab_rol os OS nueva
+    else
+        create_json="$(trio_herdr workspace create --cwd "$work_dir" --label "$ws_label" --no-focus)"
+        if echo "$create_json" | jq -e '.error' >/dev/null 2>&1; then
+            err_msg="$(echo "$create_json" | jq -r '.error.message // .error.code')"
+            print_error "Error al crear el workspace en herdr: $err_msg" >&2
+            exit 1
+        fi
+        ws_id="$(echo "$create_json" | jq -r '.result.workspace.workspace_id')"
+        pm_tab="$(echo "$create_json" | jq -r '.result.tab.tab_id')"
+        pm_pane="$(echo "$create_json" | jq -r '.result.root_pane.pane_id')"
+        trio_herdr tab rename "$pm_tab" pm >/dev/null
+        trio_herdr pane rename "$pm_pane" "PM-${ticket}" >/dev/null
+
+        os_create="$(trio_herdr tab create --workspace "$ws_id" --cwd "$work_dir" --label os --no-focus)"
+        if echo "$os_create" | jq -e '.error' >/dev/null 2>&1; then
+            err_msg="$(echo "$os_create" | jq -r '.error.message // .error.code')"
+            print_error "Error al crear tab os: $err_msg" >&2
+            exit 1
+        fi
+        os_tab="$(echo "$os_create" | jq -r '.result.tab.tab_id')"
+        os_pane="$(echo "$os_create" | jq -r '.result.root_pane.pane_id')"
+        trio_herdr pane rename "$os_pane" "OS-${ticket}" >/dev/null
+    fi
+
+    pm_duplicado=0
+    iniciar_agente_rol "PM" "$pm_pane" "$PM_KIND"
+    iniciar_agente_rol "OS" "$os_pane" "$OS_KIND"
+    enviar_kickoff
+
+    cat <<EOF
+Workspace ID: $ws_id ($ws_label)
+Tabs y roles:
+  - pm: PM-${ticket} ($agent_pm) en $pm_pane
+  - os: OS-${ticket} ($agent_os) en $os_pane
+Comando para adjuntarte:
+EOF
+    if [[ -n "$herdr_session" ]]; then
+        echo "  herdr session attach $herdr_session"
+    else
+        echo "  herdr workspace focus $ws_id && herdr"
+    fi
+    exit 0
+fi
+
 pm_tab=""
 pm_pane=""
 wk_tab=""
@@ -448,52 +584,9 @@ if [[ -n "$existing_ws_id" ]]; then
     ws_id="$existing_ws_id"
     tabs_json="$(trio_herdr tab list --workspace "$ws_id")"
     panes_json="$(trio_herdr pane list --workspace "$ws_id")"
-
-    # Tab PM
-    pm_tab="$(echo "$tabs_json" | jq -r '.result.tabs[]? | select(.label == "pm") | .tab_id' | head -n 1)"
-    if [[ -z "$pm_tab" ]]; then
-        first_tab="$(echo "$tabs_json" | jq -r '.result.tabs[0]?.tab_id // empty')"
-        if [[ -n "$first_tab" ]]; then
-            pm_tab="$first_tab"
-            trio_herdr tab rename "$pm_tab" pm >/dev/null
-        else
-            pm_create="$(trio_herdr tab create --workspace "$ws_id" --cwd "$work_dir" --label pm --no-focus)"
-            pm_tab="$(echo "$pm_create" | jq -r '.result.tab.tab_id')"
-            pm_pane="$(echo "$pm_create" | jq -r '.result.root_pane.pane_id')"
-        fi
-    fi
-    if [[ -z "$pm_pane" ]]; then
-        pm_pane="$(echo "$panes_json" | jq -r --arg t "$pm_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-    fi
-    if [[ -n "$pm_pane" ]]; then
-        trio_herdr pane rename "$pm_pane" "PM-${ticket}" >/dev/null
-    fi
-
-    # Tab WK
-    wk_tab="$(echo "$tabs_json" | jq -r '.result.tabs[]? | select(.label == "wk") | .tab_id' | head -n 1)"
-    if [[ -z "$wk_tab" ]]; then
-        wk_create="$(trio_herdr tab create --workspace "$ws_id" --cwd "$work_dir" --label wk --no-focus)"
-        wk_tab="$(echo "$wk_create" | jq -r '.result.tab.tab_id')"
-        wk_pane="$(echo "$wk_create" | jq -r '.result.root_pane.pane_id')"
-    else
-        wk_pane="$(echo "$panes_json" | jq -r --arg t "$wk_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-    fi
-    if [[ -n "$wk_pane" ]]; then
-        trio_herdr pane rename "$wk_pane" "WK-${ticket}" >/dev/null
-    fi
-
-    # Tab RV
-    rv_tab="$(echo "$tabs_json" | jq -r '.result.tabs[]? | select(.label == "rv") | .tab_id' | head -n 1)"
-    if [[ -z "$rv_tab" ]]; then
-        rv_create="$(trio_herdr tab create --workspace "$ws_id" --cwd "$work_dir" --label rv --no-focus)"
-        rv_tab="$(echo "$rv_create" | jq -r '.result.tab.tab_id')"
-        rv_pane="$(echo "$rv_create" | jq -r '.result.root_pane.pane_id')"
-    else
-        rv_pane="$(echo "$panes_json" | jq -r --arg t "$rv_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-    fi
-    if [[ -n "$rv_pane" ]]; then
-        trio_herdr pane rename "$rv_pane" "RV-${ticket}" >/dev/null
-    fi
+    trio_asegurar_tab_rol pm PM fallback
+    trio_asegurar_tab_rol wk WK nueva
+    trio_asegurar_tab_rol rv RV nueva
 else
     create_json="$(trio_herdr workspace create --cwd "$work_dir" --label "$ws_label" --no-focus)"
     if echo "$create_json" | jq -e '.error' >/dev/null 2>&1; then
@@ -528,24 +621,6 @@ else
     rv_pane="$(echo "$rv_create" | jq -r '.result.root_pane.pane_id')"
     trio_herdr pane rename "$rv_pane" "RV-${ticket}" >/dev/null
 fi
-
-# Asegurar IDs de paneles si hicieron falta en reutilización
-if [[ -z "$pm_pane" || -z "$wk_pane" || -z "$rv_pane" ]]; then
-    fresh_panes="$(trio_herdr pane list --workspace "$ws_id")"
-    if [[ -z "$pm_pane" && -n "$pm_tab" ]]; then
-        pm_pane="$(echo "$fresh_panes" | jq -r --arg t "$pm_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-        [[ -n "$pm_pane" ]] && trio_herdr pane rename "$pm_pane" "PM-${ticket}" >/dev/null
-    fi
-    if [[ -z "$wk_pane" && -n "$wk_tab" ]]; then
-        wk_pane="$(echo "$fresh_panes" | jq -r --arg t "$wk_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-        [[ -n "$wk_pane" ]] && trio_herdr pane rename "$wk_pane" "WK-${ticket}" >/dev/null
-    fi
-    if [[ -z "$rv_pane" && -n "$rv_tab" ]]; then
-        rv_pane="$(echo "$fresh_panes" | jq -r --arg t "$rv_tab" '.result.panes[]? | select(.tab_id == $t) | .pane_id' | head -n 1)"
-        [[ -n "$rv_pane" ]] && trio_herdr pane rename "$rv_pane" "RV-${ticket}" >/dev/null
-    fi
-fi
-
 
 pm_duplicado=0
 iniciar_agente_rol "PM" "$pm_pane" "$PM_KIND"

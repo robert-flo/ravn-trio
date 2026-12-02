@@ -60,7 +60,7 @@ trio_quota_regex() {
 }
 
 trio_localizar_recursos() {
-    prompt_template="${PJ_TRIO_PM_PROMPT:-}"
+    prompt_template=""
     if [[ "${modo_oneshot:-0}" -eq 1 ]]; then
         prompt_template="${PJ_TRIO_OS_PROMPT:-}"
         if [[ -z "$prompt_template" ]]; then
@@ -71,14 +71,26 @@ trio_localizar_recursos() {
                 fi
             done
         fi
-    fi
-    if [[ -z "$prompt_template" ]]; then
-        for c in "${TRIO_ROOT}/trio-pm-prompt.md" "${TRIO_SHARE_DIR}/trio-pm-prompt.md"; do
-            if [[ -f "$c" ]]; then
-                prompt_template="$c"
-                break
-            fi
-        done
+    elif [[ "${modo_duo:-0}" -eq 1 ]]; then
+        prompt_template="${PJ_TRIO_DUO_PROMPT:-}"
+        if [[ -z "$prompt_template" ]]; then
+            for c in "${TRIO_ROOT}/trio-duo-prompt.md" "${TRIO_SHARE_DIR}/trio-duo-prompt.md"; do
+                if [[ -f "$c" ]]; then
+                    prompt_template="$c"
+                    break
+                fi
+            done
+        fi
+    else
+        prompt_template="${PJ_TRIO_PM_PROMPT:-}"
+        if [[ -z "$prompt_template" ]]; then
+            for c in "${TRIO_ROOT}/trio-pm-prompt.md" "${TRIO_SHARE_DIR}/trio-pm-prompt.md"; do
+                if [[ -f "$c" ]]; then
+                    prompt_template="$c"
+                    break
+                fi
+            done
+        fi
     fi
 
     # Helper de status.json: junto a pj-trio, en ${TRIO_SHARE_DIR} o en el PATH.
@@ -102,6 +114,8 @@ renderizar_kickoff() {
     if [[ -z "$prompt_template" || ! -f "$prompt_template" ]]; then
         if [[ "${modo_oneshot:-0}" -eq 1 ]]; then
             print_error "no se encontró trio-os-prompt.md (definí PJ_TRIO_OS_PROMPT)." >&2
+        elif [[ "${modo_duo:-0}" -eq 1 ]]; then
+            print_error "no se encontró trio-duo-prompt.md (definí PJ_TRIO_DUO_PROMPT)." >&2
         else
             print_error "no se encontró trio-pm-prompt.md (definí PJ_TRIO_PM_PROMPT)." >&2
         fi
@@ -125,16 +139,19 @@ renderizar_kickoff() {
         wk_issue_ref=", referenciando ${issue_repo}#${ticket} en el body (no Closes #${ticket})"
         os_issue_ref="${issue_repo}#${ticket} (en vez de Closes #${ticket})"
     fi
-    local wk_rule_prefix="" rv_rule_prefix=""
+    local wk_rule_prefix="" rv_rule_prefix="" os_rule_prefix=""
     if [[ "${WK_KIND:-}" == cursor ]]; then
         wk_rule_prefix="$(trio_cursor_rule_ref wk) "
     fi
     if [[ "${RV_KIND:-}" == cursor ]]; then
         rv_rule_prefix="$(trio_cursor_rule_ref rv) "
     fi
+    if [[ "${OS_KIND:-}" == cursor ]]; then
+        os_rule_prefix="$(trio_cursor_rule_ref os) "
+    fi
     local t
     t="$(cat "$prompt_template")"
-    if [[ "${modo_spec:-0}" -eq 1 ]]; then
+    if [[ "${modo_spec:-0}" -eq 1 && "${modo_duo:-0}" -eq 0 ]]; then
         local rama_spec="specs/${ticket}-<slug>"
         local spec_base_pr="${base_rama:-la rama por defecto}"
         local flujo_spec
@@ -164,6 +181,7 @@ renderizar_kickoff() {
     t="${t//\{\{NOTA_SUBISSUE\}\}/"$nota_subissue"}"
     t="${t//\{\{WK_RULE_PREFIX\}\}/$wk_rule_prefix}"
     t="${t//\{\{RV_RULE_PREFIX\}\}/$rv_rule_prefix}"
+    t="${t//\{\{OS_RULE_PREFIX\}\}/$os_rule_prefix}"
     local wt_prep=""
     if [[ -n "${bare_dir:-}" && -d "${bare_dir}" ]]; then
         wt_prep="git -C ${bare_dir} fetch --prune origin && git -C ${bare_dir} remote set-head origin --auto"

@@ -12,12 +12,13 @@ git init -q "$tmp/HR-DEMO"
 git init -q "$tmp/miembro"
 export PJ_TRIO_CONFIG="$aqui/trio.conf.example"
 export TRIO_SHARE_DIR="$tmp/noexiste"
+export TRIO_SESSION_WAIT_RETRIES=2 TRIO_SESSION_WAIT_INTERVAL=0
 export PATH="/usr/bin:/bin"
 
 fallo() { echo "FALLO: $*" >&2; exit 1; }
 
 # 1. --dry-run --kind cursor (trío con --repo)
-out="$("$aqui/pj-trio" --dry-run --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
+out="$("$aqui/pj-trio" --dry-run --hard --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
 grep -q "Kinds: PM='cursor' WK='cursor' RV='cursor'" <<<"$out" || fallo "no reportó Kinds cursor: $out"
 
 pm_line="$(grep 'herdr agent start "pm-miembro-89"' <<<"$out" || true)"
@@ -85,8 +86,8 @@ grep -q 'gh pr checks' <<<"$K" || fallo "falta espera de CI"
 grep -q 'Nunca uses `push --force` ni `gh pr merge --admin`' <<<"$K" || fallo "falta prohibición de --force/--admin"
 
 # 3. --kind agy explícito y default sin --kind (contrato agy intacto, incluso con PJ_TRIO_KIND=cursor)
-out_agy="$("$aqui/pj-trio" --dry-run --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
-out_def="$(PJ_TRIO_KIND=cursor "$aqui/pj-trio" --dry-run "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
+out_agy="$("$aqui/pj-trio" --dry-run --hard --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
+out_def="$(PJ_TRIO_KIND=cursor "$aqui/pj-trio" --dry-run --hard "$tmp/HR-DEMO" 89 --repo "$tmp/miembro" 2>&1)"
 for o in "$out_agy" "$out_def"; do
     grep -q "Kinds: PM='agy' WK='agy' RV='agy'" <<<"$o" || fallo "regresión en Kinds agy"
     for rol_u in PM WK RV; do
@@ -99,7 +100,7 @@ for o in "$out_agy" "$out_def"; do
 done
 
 # 4. --print-kickoff --kind cursor vs agy
-k_cur="$("$aqui/pj-trio" --print-kickoff --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
+k_cur="$("$aqui/pj-trio" --print-kickoff --hard --kind cursor "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
 grep -q '{{' <<<"$k_cur" && fallo "quedan placeholders en kickoff cursor"
 grep -qF "herdr agent prompt wk-miembro-89 \"@$tmp/HR-DEMO/.cursor/rules/wk-hr-demo.mdc Sos WK del ticket #89." <<<"$k_cur" \
     || fallo "kickoff cursor sin prefijo de regla para WK"
@@ -109,7 +110,7 @@ grep -q -- '--timeout 600000' <<<"$k_cur" || fallo "kickoff cursor sin --timeout
 grep -q 'wk.md' <<<"$k_cur" || fallo "kickoff cursor sin verificación de wk.md"
 grep -q 'rv.md' <<<"$k_cur" || fallo "kickoff cursor sin verificación de rv.md"
 
-k_agy="$("$aqui/pj-trio" --print-kickoff --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
+k_agy="$("$aqui/pj-trio" --print-kickoff --hard --kind agy "$tmp/HR-DEMO" 89 --repo "$tmp/miembro")"
 if grep -q '.cursor/rules/' <<<"$k_agy"; then
     fallo "kickoff agy no debe incluir rutas de .cursor/rules"
 fi
@@ -121,9 +122,9 @@ fi
 
 # 6. Sin --dry-run, falla rápido si falta cursor-agent (ni PATH ni mise) antes de tocar herdr
 mkdir -p "$tmp/bin_no_cursor"
-cat > "$tmp/bin_no_cursor/herdr" <<'EOF'
+cat > "$tmp/bin_no_cursor/herdr" <<EOF
 #!/bin/sh
-echo "herdr_called" >&2
+echo "herdr_called" >> "$tmp/herdr_canary.log"
 exit 99
 EOF
 cat > "$tmp/bin_no_cursor/mise" <<'EOF'
@@ -133,8 +134,8 @@ EOF
 chmod +x "$tmp/bin_no_cursor/herdr" "$tmp/bin_no_cursor/mise"
 err_missing="$(PATH="$tmp/bin_no_cursor:/usr/bin:/bin" "$aqui/pj-trio" --kind cursor "$tmp/HR-DEMO" 89 2>&1 || true)"
 grep -q 'cursor-agent' <<<"$err_missing" || fallo "no reportó falta de cursor-agent: $err_missing"
-if grep -q 'herdr_called' <<<"$err_missing"; then
-    fallo "llamó a herdr antes de validar cursor-agent"
+if [[ -s "$tmp/herdr_canary.log" ]]; then
+    fallo "llamó a herdr antes de validar cursor-agent: $(cat "$tmp/herdr_canary.log")"
 fi
 
 # 7. Validación vía mise x cursor-agent pasa y avanza hasta herdr
@@ -149,7 +150,7 @@ exit 1
 EOF
 chmod +x "$tmp/bin_mise/mise"
 err_mise="$(PATH="$tmp/bin_mise:/usr/bin:/bin" "$aqui/pj-trio" --kind cursor "$tmp/HR-DEMO" 89 2>&1 || true)"
-grep -q 'herdr_called' <<<"$err_mise" || fallo "con mise x cursor-agent válido no avanzó a herdr: $err_mise"
+grep -q 'herdr_called' "$tmp/herdr_canary.log" || fallo "con mise x cursor-agent válido no avanzó a herdr: $err_mise"
 
 # 8. Aserción estática (hallazgo real w1–w5, herdr 0.9.5: prompt inline en cursor
 # deja al agente sin name): ningún builder del arranque vuelve a embeberlo.

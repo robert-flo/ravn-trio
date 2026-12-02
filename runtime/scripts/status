@@ -14,7 +14,7 @@ source "$TRIO_RUNTIME_DIR/lib/trio_config.sh"
 show_status_help() {
   print_section "Trio Status Usage"
   cat << 'HELP_EOF'
-  Uso: trio-status [--dry-run] [--notify] [--cola-de <agente>] [--error <texto>]
+  Uso: trio-status [--dry-run] [--notify] [--modo <duo|hard>] [--cola-de <agente>] [--error <texto>]
                    [--pr <url>] [--head <sha>] [--merge-sha <sha>]
                    [--merge-danger <texto>] [--session <nombre>]
                    [--owner <agente>] [--branch <rama>] [--last-commit <sha>]
@@ -26,6 +26,7 @@ show_status_help() {
     estado        en-curso | hecho | needs-roberto | blocked
     paso          plan | wk | rv | merge | cierre
     error         motivo del fallo ("" si hay)
+    modo          modo de arranque: duo (default) o hard (opcional)
     intentos      intentos hechos en el paso actual (1 o 2)
     timestamp     ISO 8601 con zona
     pr, head      PR y sha en juego (opcionales)
@@ -44,6 +45,7 @@ HELP_EOF
 }
 
 dry_run=0
+modo_arg=""
 notify=0
 cola_de=""
 error=""
@@ -65,6 +67,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) dry_run=1; shift ;;
         --notify) notify=1; shift ;;
+        --modo) modo_arg="${2:?}"; shift 2 ;;
         --cola-de) cola_de="${2:?}"; shift 2 ;;
         --error) error="${2:?}"; shift 2 ;;
         --pr) pr="${2:?}"; shift 2 ;;
@@ -88,6 +91,9 @@ done
 trio_dir="${pos[0]}"; estado="${pos[1]}"; paso="${pos[2]}"
 case "$estado" in en-curso|hecho|needs-roberto|blocked) ;; *) print_error "estado inválido '$estado'." >&2; exit 1 ;; esac
 case "$paso" in plan|wk|rv|merge|cierre) ;; *) print_error "paso inválido '$paso'." >&2; exit 1 ;; esac
+if [[ -n "$modo_arg" ]]; then
+    case "$modo_arg" in duo|hard) ;; *) print_error "--modo: '$modo_arg' no es válido (valores permitidos: duo, hard)." >&2; exit 1 ;; esac
+fi
 
 previo="{}"
 [[ -f "$trio_dir/status.json" ]] && previo="$(cat "$trio_dir/status.json")"
@@ -131,7 +137,7 @@ json="$(jq -n --argjson p "$previo" --arg ticket "$(basename "$trio_dir")" --arg
     --arg session "$session" --arg cola "$cola" --arg intentos "$intentos" \
     --arg owner "$owner" --arg branch "$branch" --arg last_commit "$last_commit" \
     --arg note "$note" --arg heartbeat_at "$heartbeat_at" --arg lease_expires_at "$lease_expires_at" \
-    --arg worktree "$worktree" '
+    --arg worktree "$worktree" --arg modo "$modo_arg" '
     $p + {ticket: $ticket, estado: $estado, paso: $paso, error: $error, timestamp: $ts}
     + (if $pr != "" then {pr: $pr} else {} end)
     + (if $head != "" then {head: $head} else {} end)
@@ -146,6 +152,7 @@ json="$(jq -n --argjson p "$previo" --arg ticket "$(basename "$trio_dir")" --arg
     + (if $heartbeat_at != "" then {heartbeat_at: $heartbeat_at} else {} end)
     + (if $lease_expires_at != "" then {lease_expires_at: $lease_expires_at} else {} end)
     + (if $worktree != "" then {worktree: $worktree} else {} end)
+    + (if $modo != "" then {modo: $modo} else {} end)
     + (if $cola != "" then {cola: $cola} else {} end)
     | del(.fase)')"
 

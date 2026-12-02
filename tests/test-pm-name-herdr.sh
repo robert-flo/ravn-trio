@@ -129,7 +129,7 @@ chmod +x "$tmp/bin/herdr"
 # 1. Arranque normal: PM arranca sin -i, queda registrado con name y recibe kickoff vía herdr agent prompt.
 export STUB_DIR="$tmp/s1"
 mkdir -p "$STUB_DIR"
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" >/dev/null
 grep -q '^agent start pm-miembro-42 --kind agy --pane w24:p1 -- --dangerously-skip-permissions --agent PM-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
   || fallo "PM no arrancó con --dangerously-skip-permissions y --agent PM-HR-DEMO: $(cat "$STUB_DIR/herdr_calls.log")"
 grep -q '^agent start wk-miembro-42 --kind agy --pane w24:p-wk -- --dangerously-skip-permissions --agent WK-HR-DEMO' "$STUB_DIR/herdr_calls.log" \
@@ -148,7 +148,7 @@ rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s2"
 mkdir -p "$STUB_DIR"
 touch "$STUB_DIR/pm_timeout"
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 grep -q '^agent prompt w24:p1 Lee y segui al pie de la letra las instrucciones de arranque del archivo ' "$STUB_DIR/herdr_calls.log" \
   || fallo "en timeout sin name debía hacer fallback a herdr agent prompt w24:p1"
 [[ -f "$pj/.trio/miembro-42/status.json" ]] || fallo "no escribió status.json tras fallback"
@@ -163,7 +163,7 @@ chmod +x "$tmp/bin/cursor-agent"
 rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s2b"
 mkdir -p "$STUB_DIR"
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --kind cursor "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard --kind cursor "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 pm_start="$(grep '^agent start pm-miembro-42 --kind cursor' "$STUB_DIR/herdr_calls.log" || true)"
 [[ -n "$pm_start" ]] || fallo "cursor: PM no arrancó con herdr agent start: $(cat "$STUB_DIR/herdr_calls.log")"
 if grep -qE 'Lee y segui|\.cursor/rules/|--dangerously-skip-permissions' <<<"$pm_start"; then
@@ -177,7 +177,7 @@ grep -qF "agent prompt pm-miembro-42 @$pj/.cursor/rules/pm-trio-hr-demo.mdc Lee 
 rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s2c"
 mkdir -p "$STUB_DIR"
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 [[ -s "$pj/.trio/miembro-42/kickoff.md" ]] || fallo "--no-kickoff no escribió kickoff.md"
 grep -q '{{' "$pj/.trio/miembro-42/kickoff.md" && fallo "--no-kickoff dejó placeholders en kickoff.md"
 jq -e '.estado == "en-curso" and .paso == "plan"' "$pj/.trio/miembro-42/status.json" >/dev/null \
@@ -192,7 +192,7 @@ echo '{"ticket":"miembro-42","estado":"en-curso","paso":"wk","note":"previo"}' >
 rm -f "$pj/.trio/miembro-42/kickoff.md"
 export STUB_DIR="$tmp/s2d"
 mkdir -p "$STUB_DIR"
-PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
+PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard --no-kickoff "$pj" 42 --repo "$miembro" >/dev/null 2>&1
 [[ -s "$pj/.trio/miembro-42/kickoff.md" ]] || fallo "--no-kickoff no reescribió kickoff.md con status.json previo"
 jq -e '.paso == "wk" and .note == "previo"' "$pj/.trio/miembro-42/status.json" >/dev/null \
   || fallo "--no-kickoff pisó el status.json preexistente: $(cat "$pj/.trio/miembro-42/status.json")"
@@ -202,7 +202,7 @@ rm -rf "$pj/.trio/miembro-42"
 export STUB_DIR="$tmp/s2e"
 mkdir -p "$STUB_DIR"
 touch "$STUB_DIR/pm_hard_fail"
-err_rec="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" "$pj" 42 --repo "$miembro" 2>&1 || true)"
+err_rec="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" --hard "$pj" 42 --repo "$miembro" 2>&1 || true)"
 grep -qF "Para recuperar, en el pane w24:p1: agy --dangerously-skip-permissions --agent PM-HR-DEMO --add-dir $pj" <<<"$err_rec" \
   || fallo "comando de recuperación manual sin --dangerously-skip-permissions: $err_rec"
 
