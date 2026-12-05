@@ -200,42 +200,84 @@ if git -C "$project_dir" symbolic-ref -q HEAD >/dev/null; then
   prev_branch="$(git -C "$project_dir" branch --show-current)"
 fi
 
-# Volver a la rama previa (o a la default) al salir con error tras haber cambiado de rama.
-_publish_restore() {
+payload=""
+handoff_abs=""
+committed_on_branch=0
+head_sha=""
+
+# Restaura el snapshot a .trio/<clave>/ ANTES de borrar el temp (nunca perder el handoff).
+_restore_handoff_from_payload() {
+  [[ -n "${payload:-}" && -d "${payload}" && -n "${handoff_abs:-}" ]] || return 0
+  [[ "$rel_path" == .trio/* ]] || return 0
+  mkdir -p "${handoff_abs:?}"
+  cp -a "${payload}/." "${handoff_abs}/" 2>/dev/null || true
+}
+
+_cleanup_payload() {
+  if [[ -n "${payload:-}" && -d "${payload}" ]]; then
+    rm -rf "${payload}"
+  fi
+  payload=""
+}
+
+# ERR: volver de rama → restaurar payload a .trio/<clave> ANTES de borrar temp
+# → (si ya hubo commit) materializar la clave desde el commit.
+_publish_err_cleanup() {
   local rc=$?
-  if [[ -n "${prev_branch:-}" ]]; then
-    git -C "$project_dir" checkout -q "$prev_branch" 2>/dev/null || true
-  elif [[ -n "${prev_ref:-}" ]]; then
-    git -C "$project_dir" checkout -q "$prev_ref" 2>/dev/null || true
+  if [[ "$committed_on_branch" -eq 1 ]]; then
+    if [[ -n "${prev_branch:-}" && "$prev_branch" != "$branch" ]]; then
+      git -C "$project_dir" checkout -q "$prev_branch" 2>/dev/null || true
+    elif [[ -n "${prev_ref:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_ref" 2>/dev/null || true
+    fi
+  else
+    if [[ -n "${prev_branch:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_branch" 2>/dev/null || true
+    elif [[ -n "${prev_ref:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_ref" 2>/dev/null || true
+    fi
+  fi
+  # Crítico: restaurar ANTES de rm -rf del temp (nunca perder el handoff).
+  _restore_handoff_from_payload
+  _cleanup_payload
+  if [[ "$committed_on_branch" -eq 1 && -n "${head_sha:-}" ]]; then
+    git -C "$project_dir" checkout -q "$head_sha" -- "$rel_path" 2>/dev/null || true
   fi
   return "$rc"
 }
-trap '_publish_restore' ERR
+trap '_publish_err_cleanup' ERR
 
 # Snapshot del handoff antes del checkout: dirty tracked también se preserva
 # (checkout -B desde origin/HEAD abortaría con "would be overwritten").
+# El payload vive hasta commit OK o hasta ERR (restore-before-rm).
 payload="$(mktemp -d "${TMPDIR:-/tmp}/pj-trio-handoff.XXXXXX")"
-cleanup_payload() { rm -rf "$payload"; }
-trap 'cleanup_payload; _publish_restore' ERR
 cp -a "${project_dir}/${rel_path}/." "$payload/"
 # Liberar solo esa ruta (siblings dirty quedan); luego checkout limpio.
 handoff_abs="${project_dir:?}/${rel_path:?}"
 [[ "$rel_path" == .trio/* ]] || { print_error "ruta de handoff inválida: $rel_path" >&2; exit 1; }
 rm -rf "${handoff_abs:?}"
+
+# Seam de test: fallar a propósito tras el rm y antes del checkout/restore.
+# Usar `false` (no `exit 1`): exit no dispara el trap ERR y perdería el restore.
+if [[ -n "${PJ_TRIO_PUBLISH_FAIL_AFTER_RM:-}" ]]; then
+  print_error "PJ_TRIO_PUBLISH_FAIL_AFTER_RM: abortando a propósito tras liberar ${rel_path}." >&2
+  false
+fi
+
 git -C "$project_dir" checkout -B "$branch" "$default_remote_ref"
 
 # Restaurar exactamente el contenido local de la clave (tracked o untracked).
+# No borramos el payload aún: si add/commit fallan, ERR lo re-materializa.
 rm -rf "${handoff_abs:?}"
 mkdir -p "${handoff_abs:?}"
 cp -a "$payload/." "${handoff_abs}/"
-cleanup_payload
-trap '_publish_restore' ERR
 
 # Solo esa carpeta: reset del índice por si quedó algo staged de antes.
 git -C "$project_dir" reset -q HEAD
 git -C "$project_dir" add -- "$rel_path/"
 if [[ -z "$(git -C "$project_dir" diff --cached --name-only)" ]]; then
   print_info "Handoff ${ticket_key} sin cambios staged; nada que publicar."
+  _cleanup_payload
   git -C "$project_dir" checkout -q "${prev_branch:-$default_branch}" 2>/dev/null || true
   trap - ERR
   exit 0
@@ -249,17 +291,19 @@ export GIT_COMMITTER_EMAIL="25asab015@ujmd.edu.sv"
 git -C "$project_dir" commit -q -m "chore(trio): publish handoff ${ticket_key}"
 
 head_sha="$(git -C "$project_dir" rev-parse HEAD)"
+committed_on_branch=1
+_cleanup_payload
 
 # Defensa: sin trailers de agente ni author distinto de Roberto.
 commit_body="$(git -C "$project_dir" log -1 --format=%B "$head_sha")"
 commit_ident="$(git -C "$project_dir" log -1 --format='%an <%ae>%n%cn <%ce>' "$head_sha")"
 if grep -qiE 'Co-authored-by:|agente:|CursorAgent' <<<"$commit_body"; then
   print_error "el commit del handoff trae atribución de agente; abortando push/PR." >&2
-  exit 1
+  false
 fi
 if ! grep -Fq 'Roberto Flores <25asab015@ujmd.edu.sv>' <<<"$commit_ident"; then
   print_error "el commit del handoff no usa la identidad de Roberto; abortando push/PR." >&2
-  exit 1
+  false
 fi
 
 # Defensa: solo paths bajo la clave.
@@ -267,7 +311,7 @@ while IFS= read -r p; do
   [[ -z "$p" ]] && continue
   if [[ "$p" != "${rel_path}/"* && "$p" != "$rel_path" ]]; then
     print_error "el commit incluyó un path fuera de ${rel_path}: $p" >&2
-    exit 1
+    false
   fi
 done < <(git -C "$project_dir" diff --name-only "${default_remote_ref}...HEAD")
 
@@ -301,7 +345,7 @@ pr_url=""
 pr_out=""
 if ! pr_out="$(gh pr create -R "$pr_repo" --base "$default_branch" --head "$branch" --title "$pr_title" --body "$pr_body" 2>&1)"; then
   print_error "no se pudo abrir el PR del handoff ${ticket_key}: ${pr_out}" >&2
-  exit 1
+  false
 fi
 pr_url="$(grep -Eo 'https://github.com/[^/]+/[^/]+/pull/[0-9]+' <<<"$pr_out" | head -n1 || true)"
 if [[ -z "$pr_url" ]]; then
@@ -311,7 +355,7 @@ fi
 merge_out=""
 if ! merge_out="$(gh pr merge "$pr_url" -R "$pr_repo" --squash --delete-branch --match-head-commit "$head_sha" 2>&1)"; then
   print_error "no se pudo mergear el PR del handoff ${pr_url}: ${merge_out}" >&2
-  exit 1
+  false
 fi
 
 trap - ERR

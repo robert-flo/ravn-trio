@@ -174,4 +174,53 @@ ident="$(git -C "$pj" log -1 --format='%an <%ae>' origin/trio/ravn-trio-111)"
 grep -q 'tracked edit' <<<"$(git -C "$pj" show origin/trio/ravn-trio-111:.trio/ravn-trio-111/note.md)" \
   || fallo "no preservó la edición tracked"
 
+# --- 6. Fallo post-rm (antes de checkout -B): el handoff dirty NO se pierde ---
+marker="MARKER-NO-PERDER-112"
+mkdir -p "$pj/.trio/ravn-trio-112"
+echo '{"ticket":"ravn-trio-112","estado":"hecho"}' >"$pj/.trio/ravn-trio-112/status.json"
+echo "$marker" >"$pj/.trio/ravn-trio-112/HANDOFF.md"
+if PATH="$tmp/bin:$PATH" PJ_TRIO_PUBLISH_FAIL_AFTER_RM=1 \
+  "$aqui/pj-trio" publish-handoff "$pj" ravn-trio-112 >/dev/null 2>&1; then
+  fallo "con FAIL_AFTER_RM debía salir != 0"
+fi
+[[ -f "$pj/.trio/ravn-trio-112/HANDOFF.md" ]] \
+  || fallo "tras fallo post-rm desapareció .trio/ravn-trio-112/HANDOFF.md"
+grep -qx "$marker" "$pj/.trio/ravn-trio-112/HANDOFF.md" \
+  || fallo "tras fallo post-rm el contenido del handoff no coincidía"
+# Sibling de pruebas previas sigue intacto si existía
+[[ -f "$pj/.trio/otro-999/WIP.md" ]] || true
+
+# --- 7. Commit OK + PR create falla: la clave queda visible en el working tree ---
+mkdir -p "$pj/.trio/ravn-trio-113"
+echo '{"ticket":"ravn-trio-113","estado":"hecho"}' >"$pj/.trio/ravn-trio-113/status.json"
+echo "visible-after-pr-fail" >"$pj/.trio/ravn-trio-113/KEEP.md"
+cat >"$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "${1:-} ${2:-}" in
+  "pr create")
+    echo "simulated pr create failure" >&2
+    exit 1
+    ;;
+  "pr merge")
+    exit 0
+    ;;
+  "repo view")
+    echo '{"nameWithOwner":"acme/HR-DEMO","name":"HR-DEMO","defaultBranchRef":{"name":"main"}}'
+    exit 0
+    ;;
+esac
+exit 1
+STUB
+chmod +x "$tmp/bin/gh"
+: >"$GH_LOG"
+(cd "$pj" && git checkout -q main 2>/dev/null || true)
+if PATH="$tmp/bin:$PATH" "$aqui/pj-trio" publish-handoff "$pj" ravn-trio-113 >/dev/null 2>&1; then
+  fallo "con pr create fallido debía salir != 0"
+fi
+[[ -f "$pj/.trio/ravn-trio-113/KEEP.md" ]] \
+  || fallo "tras fallo de PR create no quedó visible .trio/ravn-trio-113/KEEP.md"
+grep -qx 'visible-after-pr-fail' "$pj/.trio/ravn-trio-113/KEEP.md" \
+  || fallo "tras fallo de PR create el contenido no coincidía"
+
 echo "OK publish-handoff"
