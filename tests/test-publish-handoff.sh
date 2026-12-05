@@ -141,9 +141,6 @@ git -C "$pj" status --porcelain -- .trio/otro-999 | grep -q . \
 
 # --- 4. Resolución por número corto (como close) ---
 : >"$GH_LOG"
-# 110 ya está publicada en el paso 3; re-run limpio tras “merge” simulado no aplica
-# acá: verificamos que el número resuelve la clave existente.
-# Crear otra clave limpia no; usar publish sobre número cuando hay dirty nuevo.
 mkdir -p "$pj/.trio/ravn-trio-111"
 echo '{"ticket":"ravn-trio-111","estado":"hecho"}' >"$pj/.trio/ravn-trio-111/status.json"
 echo "n111" >"$pj/.trio/ravn-trio-111/note.md"
@@ -151,5 +148,30 @@ PATH="$tmp/bin:$PATH" "$aqui/pj-trio" publish-handoff "$pj" 111 >/dev/null 2>&1 
   || fallo "con número 111 debía resolver ravn-trio-111"
 git -C "$tmp/remote.git" rev-parse --verify refs/heads/trio/ravn-trio-111 >/dev/null 2>&1 \
   || fallo "con número no creó trio/ravn-trio-111"
+
+# --- 5. Dirty tracked (archivo ya en main, editado) + identidad fija pese a env de agente ---
+(
+  cd "$pj"
+  git checkout -q main
+  git fetch -q origin
+  git merge --ff-only -q origin/main || true
+  git checkout -q origin/trio/ravn-trio-111 -- .trio/ravn-trio-111
+  git add .trio/ravn-trio-111
+  git commit -q -m "simular 111 en main"
+  git push -q origin main
+  echo "tracked edit" >> .trio/ravn-trio-111/note.md
+)
+: >"$GH_LOG"
+out5="$(PATH="$tmp/bin:$PATH" \
+  GIT_AUTHOR_NAME="CursorAgent" GIT_AUTHOR_EMAIL="agent@example.com" \
+  GIT_COMMITTER_NAME="CursorAgent" GIT_COMMITTER_EMAIL="agent@example.com" \
+  "$aqui/pj-trio" publish-handoff "$pj" ravn-trio-111 2>&1)" \
+  || fallo "dirty tracked debía publicar: $out5"
+git -C "$pj" fetch -q origin
+ident="$(git -C "$pj" log -1 --format='%an <%ae>' origin/trio/ravn-trio-111)"
+[[ "$ident" == "Roberto Flores <25asab015@ujmd.edu.sv>" ]] \
+  || fallo "debía forzar identidad Roberto, got: $ident"
+grep -q 'tracked edit' <<<"$(git -C "$pj" show origin/trio/ravn-trio-111:.trio/ravn-trio-111/note.md)" \
+  || fallo "no preservó la edición tracked"
 
 echo "OK publish-handoff"

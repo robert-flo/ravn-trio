@@ -100,16 +100,14 @@ export PJ_TRIO_NO_CLONE="${PJ_TRIO_NO_CLONE:-1}"
 trio_resolver_proyecto
 trio_nombres
 
-# Resolución de clave corta (número) como en close: un solo handoff que termina en -<ticket>.
-status_file="${trio_dir}/status.json"
-if [[ ! -d "$trio_dir" && -z "$repo_arg" ]]; then
+# Resolución de clave corta (número) como en close: un solo status.json *-<ticket>.
+if [[ ! -f "${trio_dir}/status.json" && -z "$repo_arg" ]]; then
   shopt -s nullglob
-  candidatos=("$project_dir/.trio"/*-"$ticket")
+  candidatos=("$project_dir/.trio"/*-"$ticket"/status.json)
   shopt -u nullglob
   if [[ ${#candidatos[@]} -eq 1 ]]; then
-    trio_dir="${candidatos[0]}"
+    trio_dir="$(dirname "${candidatos[0]}")"
     ticket_key="$(basename "$trio_dir")"
-    status_file="${trio_dir}/status.json"
   elif [[ ${#candidatos[@]} -gt 1 ]]; then
     print_error "múltiples handoffs coinciden con '$ticket'; pasá la clave completa o --repo." >&2
     exit 1
@@ -214,7 +212,24 @@ _publish_restore() {
 }
 trap '_publish_restore' ERR
 
+# Snapshot del handoff antes del checkout: dirty tracked también se preserva
+# (checkout -B desde origin/HEAD abortaría con "would be overwritten").
+payload="$(mktemp -d "${TMPDIR:-/tmp}/pj-trio-handoff.XXXXXX")"
+cleanup_payload() { rm -rf "$payload"; }
+trap 'cleanup_payload; _publish_restore' ERR
+cp -a "${project_dir}/${rel_path}/." "$payload/"
+# Liberar solo esa ruta (siblings dirty quedan); luego checkout limpio.
+handoff_abs="${project_dir:?}/${rel_path:?}"
+[[ "$rel_path" == .trio/* ]] || { print_error "ruta de handoff inválida: $rel_path" >&2; exit 1; }
+rm -rf "${handoff_abs:?}"
 git -C "$project_dir" checkout -B "$branch" "$default_remote_ref"
+
+# Restaurar exactamente el contenido local de la clave (tracked o untracked).
+rm -rf "${handoff_abs:?}"
+mkdir -p "${handoff_abs:?}"
+cp -a "$payload/." "${handoff_abs}/"
+cleanup_payload
+trap '_publish_restore' ERR
 
 # Solo esa carpeta: reset del índice por si quedó algo staged de antes.
 git -C "$project_dir" reset -q HEAD
@@ -226,19 +241,24 @@ if [[ -z "$(git -C "$project_dir" diff --cached --name-only)" ]]; then
   exit 0
 fi
 
-# Commit sin trailers de agente / Co-authored-by.
-export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-Roberto Flores}"
-export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-25asab015@ujmd.edu.sv}"
-export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}"
-export GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}"
+# Identidad fija de Roberto (no heredar author de agente del entorno).
+export GIT_AUTHOR_NAME="Roberto Flores"
+export GIT_AUTHOR_EMAIL="25asab015@ujmd.edu.sv"
+export GIT_COMMITTER_NAME="Roberto Flores"
+export GIT_COMMITTER_EMAIL="25asab015@ujmd.edu.sv"
 git -C "$project_dir" commit -q -m "chore(trio): publish handoff ${ticket_key}"
 
 head_sha="$(git -C "$project_dir" rev-parse HEAD)"
 
-# Defensa: el commit no debe atribuir agentes.
+# Defensa: sin trailers de agente ni author distinto de Roberto.
 commit_body="$(git -C "$project_dir" log -1 --format=%B "$head_sha")"
+commit_ident="$(git -C "$project_dir" log -1 --format='%an <%ae>%n%cn <%ce>' "$head_sha")"
 if grep -qiE 'Co-authored-by:|agente:|CursorAgent' <<<"$commit_body"; then
   print_error "el commit del handoff trae atribución de agente; abortando push/PR." >&2
+  exit 1
+fi
+if ! grep -Fq 'Roberto Flores <25asab015@ujmd.edu.sv>' <<<"$commit_ident"; then
+  print_error "el commit del handoff no usa la identidad de Roberto; abortando push/PR." >&2
   exit 1
 fi
 
@@ -251,6 +271,9 @@ while IFS= read -r p; do
   fi
 done < <(git -C "$project_dir" diff --name-only "${default_remote_ref}...HEAD")
 
+# Si quedó una trio/<clave> de un intento anterior (merge stub/fallido),
+# borrarla y empujar de nuevo — no es force-push; es recrear la rama de handoff.
+git -C "$project_dir" push origin --delete "$branch" >/dev/null 2>&1 || true
 git -C "$project_dir" push -u origin "$branch"
 
 pr_title="chore(trio): publish handoff ${ticket_key}"
