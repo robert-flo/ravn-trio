@@ -46,12 +46,12 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
    - **Merge humano** (en cualquier otro caso: `Door: one-way`, `Blast Radius: Medium/High`, o ausencia/formato inválido de `## Merge Danger`):
      - Etiquetá el PR con `ready-to-merge`: `gh pr edit <pr> -R {{PR_REPO}} --add-label ready-to-merge`.
      - Actualizá `status.json` y notificá: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto merge --pr <url> --head <sha> --merge-danger "<valor o ausente>"`.
-     - Commit + push del meta-repo y dejá el workspace abierto para Roberto (no avances al paso 7).
+     - Publicá el handoff: `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` y dejá el workspace abierto para Roberto (no avances al paso 7).
 7. Después del merge, cerrá:
    - Actualizá `status.json` y notificá: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} hecho cierre --pr <url> --head <sha> --merge-sha <merge_sha> --merge-danger "two-way / Low"` (en un sub-issue `--base`, omití `--merge-danger` si no hubo Merge Danger).
-   - Commit + push del meta-repo y `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
+   - Publicá el handoff: `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` (solo `.trio/<clave>/`; no hagas commit+push directo a la default) y `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
    - Avisale a Roberto con: link del PR, link del comentario del APRUEBO, sha del merge (`gh pr view <pr> -R {{PR_REPO}} --json mergeCommit -q .mergeCommit.oid`) y los pasos de validación manual (ADR 0014 de pj-template).
-   - Como último comando absoluto (después del commit + push y `worktree remove`), resolvé el `workspace_id` de `{{WORKSPACE_NOMBRE}}` vía `herdr workspace list` y ejecutá únicamente `herdr workspace close <workspace_id>` (sin detener ni eliminar la sesión `herdr` del spec; eso lo controla el PM Orquestador).
+   - Como último comando absoluto (después de `publish-handoff` y `worktree remove`), resolvé el `workspace_id` de `{{WORKSPACE_NOMBRE}}` vía `herdr workspace list` y ejecutá únicamente `herdr workspace close <workspace_id>` (sin detener ni eliminar la sesión `herdr` del spec; eso lo controla el PM Orquestador).
 
 ## Fallos: un reintento y aviso
 Si `herdr agent wait` devuelve `idle` sin que exista `wk.md` / `rv.md` (por ejemplo, por subagentes en segundo plano como `Spec Code Reviewer` o `code-review`), **antes** de contarlo como fallo y escalar a `needs-roberto`:
@@ -61,7 +61,7 @@ Un paso falló si: `herdr agent wait` da error o vence, el estado del agente (`h
 1. Primer fallo: `{{TRIO_STATUS}} {{TRIO_DIR}} en-curso <paso> --intentos 2 --error "<motivo>"` y reintentá el paso UNA vez (mismo prompt; si el agente no aparece, Roberto lo relanza con pj-trio, así que esperá y volvé a mirar `herdr agent list` antes de reenviar).
 2. Segundo fallo del mismo paso: NO reintentes más. Ejecutá
    `{{TRIO_STATUS}} --notify --cola-de <agente> {{TRIO_DIR}} needs-roberto <paso> --intentos 2 --error "<motivo>"`
-   (escribe status.json con la cola del panel y manda notify-send), commiteá .trio y parate.
+   (escribe status.json con la cola del panel y manda notify-send), `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` y parate.
 3. Si un agente está esperando un diálogo de aprobación, eso es blocked: nunca lo respondas vos; contalo como fallo.
 
 ## Límites

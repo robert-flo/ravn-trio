@@ -9,6 +9,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fallo() { echo "FALLO: $*" >&2; exit 1; }
 
+export TRIO_ROOT="$aqui"
+export TRIO_RUNTIME_DIR="$aqui/runtime"
 export PJ_TRIO_CONFIG="$aqui/trio.conf.example"
 pj="$tmp/HR-DEMO"
 git init -q -b main "$pj"
@@ -66,6 +68,7 @@ grep -qx 'workspace close w7' "$HERDR_LOG" || fallo "con el número no cerró w7
 # 2. --dry-run: muestra el cierre sin tocar herdr.
 : > "$HERDR_LOG"
 dry="$(PATH="$tmp/bin:$PATH" "$aqui/pj-trio" close "$pj" ravn-trio-124 --dry-run)"
+grep -qF '[dry-run] pj-trio publish-handoff' <<<"$dry" || fallo "--dry-run no mostró publish-handoff: $dry"
 grep -qF '[dry-run] herdr workspace close' <<<"$dry" || fallo "--dry-run no mostró workspace close: $dry"
 grep -qF 'trio HR-DEMO/ravn-trio#124' <<<"$dry" || fallo "--dry-run no nombró el workspace: $dry"
 [[ ! -s "$HERDR_LOG" ]] || fallo "--dry-run no debe invocar herdr: $(cat "$HERDR_LOG")"
