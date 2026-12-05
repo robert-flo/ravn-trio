@@ -150,6 +150,7 @@ renderizar_kickoff() {
     t="${t//\{\{PROYECTO\}\}/$project_name}"
     t="${t//\{\{PROYECTO_DIR\}\}/$project_dir}"
     t="${t//\{\{TICKET\}\}/$ticket}"
+    t="${t//\{\{TICKET_KEY\}\}/${ticket_key:-$ticket}}"
     t="${t//\{\{ISSUE_REPO\}\}/${issue_repo:-}}"
     t="${t//\{\{PR_REPO\}\}/${pr_repo:-}}"
     t="${t//\{\{TICKET_REPO\}\}/${issue_repo:-}}"

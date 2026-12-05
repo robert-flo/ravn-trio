@@ -1,0 +1,376 @@
+#!/usr/bin/env bash
+
+# Publish-handoff: versiona solo `.trio/<clave>/` del meta-repo vía rama
+# `trio/<clave>`, PR a la default y squash merge con --match-head-commit
+# (sin RV, sin force, sin --admin). Limpio → no-op.
+# shellcheck disable=SC2034,SC2154 # Globals are shared with runtime/lib/trio_project.sh.
+set -Eeuo pipefail
+
+module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091 # Resolved from the project root.
+source "$module_dir/../helper/set_variable.sh"
+PROJECT_DIR="$TRIO_RUNTIME_DIR"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/presentation.sh"
+# shellcheck disable=SC1091
+source "$PROJECT_DIR/lib/trio_project.sh"
+
+show_publish_handoff_help() {
+  print_section "Publish Handoff Usage"
+  cat <<'HELP_EOF'
+  Uso: pj-trio publish-handoff [<proyecto>] <ticket> [--repo <miembro>] [--dry-run]
+
+  Argumentos:
+    <proyecto>        Ruta o nombre del proyecto meta (pj-* / HR-*).
+                      Si se omite, se infiere el Home Repo del directorio actual.
+    <ticket>          Número o clave del ticket (ej. 123 o ravn-trio-123).
+
+  Opciones:
+    --repo <miembro>  Repositorio miembro del proyecto (para resolver <miembro>-<ticket>).
+    --dry-run         Muestra los comandos sin ejecutarlos.
+    -h, --help        Muestra esta ayuda.
+
+  Comportamiento:
+    Si `.trio/<clave>/` tiene cambios respecto a origin/HEAD, crea la rama
+    trio/<clave>, commitea solo esa carpeta, abre un PR a la rama por defecto
+    y lo squash-mergea con --delete-branch --match-head-commit <sha>.
+    Si la clave ya está limpia en la default, sale 0 sin abrir PR.
+    Otras carpetas `.trio/*` dirty no se tocan.
+HELP_EOF
+}
+
+dry_run=0
+repo_arg=""
+positional=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run)
+      dry_run=1
+      shift
+      ;;
+    --repo)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        print_error "--repo requiere un argumento." >&2
+        exit 1
+      fi
+      repo_arg="$2"
+      shift 2
+      ;;
+    --repo=*)
+      repo_arg="${1#*=}"
+      shift
+      ;;
+    -h|--help)
+      show_publish_handoff_help
+      exit 0
+      ;;
+    --)
+      shift
+      positional+=("$@")
+      break
+      ;;
+    -*)
+      print_error "opción desconocida: $1" >&2
+      exit 1
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#positional[@]} -eq 2 ]]; then
+  proyecto_arg="${positional[0]}"
+  ticket="${positional[1]}"
+elif [[ ${#positional[@]} -eq 1 ]]; then
+  ticket="${positional[0]}"
+  if ! trio_proyecto_desde_args; then
+    show_publish_handoff_help >&2
+    exit 1
+  fi
+else
+  print_error "se requieren [<proyecto>] <ticket>." >&2
+  show_publish_handoff_help >&2
+  exit 1
+fi
+
+export PJ_TRIO_NO_CLONE="${PJ_TRIO_NO_CLONE:-1}"
+trio_resolver_proyecto
+trio_nombres
+
+# Resolución de clave corta (número) como en close: un solo status.json *-<ticket>.
+if [[ ! -f "${trio_dir}/status.json" && -z "$repo_arg" ]]; then
+  shopt -s nullglob
+  candidatos=("$project_dir/.trio"/*-"$ticket"/status.json)
+  shopt -u nullglob
+  if [[ ${#candidatos[@]} -eq 1 ]]; then
+    trio_dir="$(dirname "${candidatos[0]}")"
+    ticket_key="$(basename "$trio_dir")"
+  elif [[ ${#candidatos[@]} -gt 1 ]]; then
+    print_error "múltiples handoffs coinciden con '$ticket'; pasá la clave completa o --repo." >&2
+    exit 1
+  fi
+fi
+
+rel_path=".trio/${ticket_key}"
+branch="trio/${ticket_key}"
+
+if [[ ! -d "$trio_dir" ]]; then
+  print_info "No hay ${rel_path}; nada que publicar."
+  exit 0
+fi
+
+if ! command -v git >/dev/null 2>&1; then
+  print_error "el comando 'git' no está disponible." >&2
+  exit 1
+fi
+
+if ! git -C "$project_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  print_error "${project_dir} no es un repositorio git." >&2
+  exit 1
+fi
+
+# Asegurar refs remotas para comparar contra la default.
+if [[ "$dry_run" -eq 0 ]]; then
+  git -C "$project_dir" fetch --prune origin >/dev/null 2>&1 || true
+fi
+
+default_remote_ref="$(git -C "$project_dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+if [[ -z "$default_remote_ref" ]]; then
+  if git -C "$project_dir" rev-parse --verify -q origin/main >/dev/null; then
+    default_remote_ref="origin/main"
+  elif git -C "$project_dir" rev-parse --verify -q origin/master >/dev/null; then
+    default_remote_ref="origin/master"
+  else
+    print_error "no se pudo resolver origin/HEAD (rama por defecto del meta-repo)." >&2
+    exit 1
+  fi
+fi
+default_branch="${default_remote_ref#origin/}"
+
+clave_dirty() {
+  if [[ -n "$(git -C "$project_dir" status --porcelain -- "$rel_path")" ]]; then
+    return 0
+  fi
+  if [[ ! -e "${project_dir}/${rel_path}" ]]; then
+    return 1
+  fi
+  if ! git -C "$project_dir" diff --quiet "$default_remote_ref" -- "$rel_path"; then
+    return 0
+  fi
+  return 1
+}
+
+if ! clave_dirty; then
+  print_info "Handoff ${ticket_key} ya limpio en ${default_branch}; nada que publicar."
+  exit 0
+fi
+
+pr_repo="${project_slug:-}"
+if [[ -z "$pr_repo" ]]; then
+  if command -v gh >/dev/null 2>&1; then
+    pr_repo="$(gh repo view --json nameWithOwner 2>/dev/null | jq -r '.nameWithOwner // empty' 2>/dev/null || true)"
+  fi
+fi
+if [[ -z "$pr_repo" ]]; then
+  print_error "el meta-repo no tiene remoto de GitHub; no se puede abrir el PR del handoff." >&2
+  exit 1
+fi
+
+if [[ "$dry_run" -eq 1 ]]; then
+  echo "[dry-run] git checkout -B ${branch} ${default_remote_ref}"
+  echo "[dry-run] git add -- ${rel_path}/"
+  echo "[dry-run] git commit -m \"chore(trio): publish handoff ${ticket_key}\""
+  echo "[dry-run] git push -u origin ${branch}"
+  echo "[dry-run] gh pr create -R ${pr_repo} --base ${default_branch} --head ${branch}"
+  echo "[dry-run] gh pr merge --squash --delete-branch --match-head-commit <sha>"
+  exit 0
+fi
+
+if ! command -v gh >/dev/null 2>&1; then
+  print_error "el comando 'gh' no está disponible para abrir/mergear el PR del handoff." >&2
+  exit 1
+fi
+
+prev_ref="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null || git -C "$project_dir" rev-parse HEAD)"
+prev_branch=""
+if git -C "$project_dir" symbolic-ref -q HEAD >/dev/null; then
+  prev_branch="$(git -C "$project_dir" branch --show-current)"
+fi
+
+payload=""
+handoff_abs=""
+committed_on_branch=0
+head_sha=""
+
+# Restaura el snapshot a .trio/<clave>/ ANTES de borrar el temp (nunca perder el handoff).
+_restore_handoff_from_payload() {
+  [[ -n "${payload:-}" && -d "${payload}" && -n "${handoff_abs:-}" ]] || return 0
+  [[ "$rel_path" == .trio/* ]] || return 0
+  mkdir -p "${handoff_abs:?}"
+  cp -a "${payload}/." "${handoff_abs}/" 2>/dev/null || true
+}
+
+_cleanup_payload() {
+  if [[ -n "${payload:-}" && -d "${payload}" ]]; then
+    rm -rf "${payload}"
+  fi
+  payload=""
+}
+
+# ERR: volver de rama → restaurar payload a .trio/<clave> ANTES de borrar temp
+# → (si ya hubo commit) materializar la clave desde el commit.
+_publish_err_cleanup() {
+  local rc=$?
+  if [[ "$committed_on_branch" -eq 1 ]]; then
+    if [[ -n "${prev_branch:-}" && "$prev_branch" != "$branch" ]]; then
+      git -C "$project_dir" checkout -q "$prev_branch" 2>/dev/null || true
+    elif [[ -n "${prev_ref:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_ref" 2>/dev/null || true
+    fi
+  else
+    if [[ -n "${prev_branch:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_branch" 2>/dev/null || true
+    elif [[ -n "${prev_ref:-}" ]]; then
+      git -C "$project_dir" checkout -q "$prev_ref" 2>/dev/null || true
+    fi
+  fi
+  # Crítico: restaurar ANTES de rm -rf del temp (nunca perder el handoff).
+  _restore_handoff_from_payload
+  _cleanup_payload
+  if [[ "$committed_on_branch" -eq 1 && -n "${head_sha:-}" ]]; then
+    git -C "$project_dir" checkout -q "$head_sha" -- "$rel_path" 2>/dev/null || true
+  fi
+  return "$rc"
+}
+trap '_publish_err_cleanup' ERR
+
+# Snapshot del handoff antes del checkout: dirty tracked también se preserva
+# (checkout -B desde origin/HEAD abortaría con "would be overwritten").
+# El payload vive hasta commit OK o hasta ERR (restore-before-rm).
+payload="$(mktemp -d "${TMPDIR:-/tmp}/pj-trio-handoff.XXXXXX")"
+cp -a "${project_dir}/${rel_path}/." "$payload/"
+# Liberar solo esa ruta (siblings dirty quedan); luego checkout limpio.
+handoff_abs="${project_dir:?}/${rel_path:?}"
+[[ "$rel_path" == .trio/* ]] || { print_error "ruta de handoff inválida: $rel_path" >&2; exit 1; }
+rm -rf "${handoff_abs:?}"
+
+# Seam de test: fallar a propósito tras el rm y antes del checkout/restore.
+# Usar `false` (no `exit 1`): exit no dispara el trap ERR y perdería el restore.
+if [[ -n "${PJ_TRIO_PUBLISH_FAIL_AFTER_RM:-}" ]]; then
+  print_error "PJ_TRIO_PUBLISH_FAIL_AFTER_RM: abortando a propósito tras liberar ${rel_path}." >&2
+  false
+fi
+
+git -C "$project_dir" checkout -B "$branch" "$default_remote_ref"
+
+# Restaurar exactamente el contenido local de la clave (tracked o untracked).
+# No borramos el payload aún: si add/commit fallan, ERR lo re-materializa.
+rm -rf "${handoff_abs:?}"
+mkdir -p "${handoff_abs:?}"
+cp -a "$payload/." "${handoff_abs}/"
+
+# Solo esa carpeta: reset del índice por si quedó algo staged de antes.
+git -C "$project_dir" reset -q HEAD
+git -C "$project_dir" add -- "$rel_path/"
+if [[ -z "$(git -C "$project_dir" diff --cached --name-only)" ]]; then
+  print_info "Handoff ${ticket_key} sin cambios staged; nada que publicar."
+  _cleanup_payload
+  git -C "$project_dir" checkout -q "${prev_branch:-$default_branch}" 2>/dev/null || true
+  trap - ERR
+  exit 0
+fi
+
+# Identidad fija de Roberto (no heredar author de agente del entorno).
+export GIT_AUTHOR_NAME="Roberto Flores"
+export GIT_AUTHOR_EMAIL="25asab015@ujmd.edu.sv"
+export GIT_COMMITTER_NAME="Roberto Flores"
+export GIT_COMMITTER_EMAIL="25asab015@ujmd.edu.sv"
+git -C "$project_dir" commit -q -m "chore(trio): publish handoff ${ticket_key}"
+
+head_sha="$(git -C "$project_dir" rev-parse HEAD)"
+committed_on_branch=1
+_cleanup_payload
+
+# Defensa: sin trailers de agente ni author distinto de Roberto.
+commit_body="$(git -C "$project_dir" log -1 --format=%B "$head_sha")"
+commit_ident="$(git -C "$project_dir" log -1 --format='%an <%ae>%n%cn <%ce>' "$head_sha")"
+if grep -qiE 'Co-authored-by:|agente:|CursorAgent' <<<"$commit_body"; then
+  print_error "el commit del handoff trae atribución de agente; abortando push/PR." >&2
+  false
+fi
+if ! grep -Fq 'Roberto Flores <25asab015@ujmd.edu.sv>' <<<"$commit_ident"; then
+  print_error "el commit del handoff no usa la identidad de Roberto; abortando push/PR." >&2
+  false
+fi
+
+# Defensa: solo paths bajo la clave.
+while IFS= read -r p; do
+  [[ -z "$p" ]] && continue
+  if [[ "$p" != "${rel_path}/"* && "$p" != "$rel_path" ]]; then
+    print_error "el commit incluyó un path fuera de ${rel_path}: $p" >&2
+    false
+  fi
+done < <(git -C "$project_dir" diff --name-only "${default_remote_ref}...HEAD")
+
+# Si quedó una trio/<clave> de un intento anterior (merge stub/fallido),
+# borrarla y empujar de nuevo — no es force-push; es recrear la rama de handoff.
+git -C "$project_dir" push origin --delete "$branch" >/dev/null 2>&1 || true
+git -C "$project_dir" push -u origin "$branch"
+
+pr_title="chore(trio): publish handoff ${ticket_key}"
+pr_body="$(cat <<EOF
+## Summary
+
+Publica el handoff \`.trio/${ticket_key}/\` del meta-repo sin tocar otras claves.
+
+## Evidence
+
+- **Before:** \`.trio/${ticket_key}/\` dirty respecto a \`${default_branch}\`
+  **After:** squash-merge en \`${default_branch}\` vía \`${branch}\`
+
+## Merge Danger
+
+**Door:** two-way
+
+**Blast Radius:** Low
+
+Auto-merge de metadata de handoff (sin RV).
+EOF
+)"
+
+pr_url=""
+pr_out=""
+if ! pr_out="$(gh pr create -R "$pr_repo" --base "$default_branch" --head "$branch" --title "$pr_title" --body "$pr_body" 2>&1)"; then
+  print_error "no se pudo abrir el PR del handoff ${ticket_key}: ${pr_out}" >&2
+  false
+fi
+pr_url="$(grep -Eo 'https://github.com/[^/]+/[^/]+/pull/[0-9]+' <<<"$pr_out" | head -n1 || true)"
+if [[ -z "$pr_url" ]]; then
+  pr_url="$pr_out"
+fi
+
+merge_out=""
+if ! merge_out="$(gh pr merge "$pr_url" -R "$pr_repo" --squash --delete-branch --match-head-commit "$head_sha" 2>&1)"; then
+  print_error "no se pudo mergear el PR del handoff ${pr_url}: ${merge_out}" >&2
+  false
+fi
+
+trap - ERR
+
+# Volver a la rama previa y actualizar la default para que el working tree coincida.
+if [[ -n "$prev_branch" && "$prev_branch" != "$branch" ]]; then
+  git -C "$project_dir" checkout -q "$prev_branch" || true
+else
+  git -C "$project_dir" checkout -q "$default_branch" || true
+fi
+git -C "$project_dir" fetch --prune origin >/dev/null 2>&1 || true
+if [[ "$(git -C "$project_dir" branch --show-current 2>/dev/null || true)" == "$default_branch" ]]; then
+  git -C "$project_dir" merge --ff-only "origin/${default_branch}" >/dev/null 2>&1 || true
+fi
+# Rama local del handoff: ya mergeada en remoto (delete-branch); limpiar si sigue.
+git -C "$project_dir" branch -D "$branch" >/dev/null 2>&1 || true
+
+print_info "Handoff ${ticket_key} publicado: ${pr_url} (squash, ${head_sha:0:7})."
