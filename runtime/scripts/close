@@ -168,6 +168,20 @@ if [[ "$pr_state" != "MERGED" || -z "$pr_merged_at" || "$pr_merged_at" == "null"
   exit 1
 fi
 
+# Safety net: reintenta publish-handoff (no-op si la clave ya está limpia).
+# Si falla el publish, avisa y sigue con el cierre (Q4-B).
+publish_script="${PROJECT_DIR}/scripts/publish-handoff"
+if [[ "$dry_run" -eq 1 ]]; then
+  echo "[dry-run] pj-trio publish-handoff ${project_dir} ${ticket_key}"
+elif [[ ! -x "$publish_script" ]]; then
+  print_warn "no está el módulo publish-handoff (${publish_script}); se continúa el cierre sin publicar ${ticket_key}." >&2
+else
+  pub_out=""
+  if ! pub_out="$("$publish_script" "$project_dir" "$ticket_key" 2>&1)"; then
+    print_warn "publish-handoff falló para ${ticket_key}; se continúa el cierre igualmente: ${pub_out%%$'\n'*}" >&2
+  fi
+fi
+
 if [[ -n "$ws_label_oneshot" ]]; then
   if [[ "$dry_run" -eq 1 ]]; then
     echo "[dry-run] herdr workspace close <workspace_id de \"${ws_label_oneshot}\">"
