@@ -52,17 +52,18 @@ pj-trio ya dejó configurada la identidad (git config del repo). No ejecutes `gi
      - Limpiá etiquetas `ready-for-agent` y `needs-*` del issue `{{TICKET}}` en `{{ISSUE_REPO}}` con `gh issue edit {{TICKET}} -R {{ISSUE_REPO}} --remove-label ready-for-agent`.
      - Escribí el reporte final en {{TRIO_DIR}}/os.md con el PR, el merge commit sha y la evidencia de pruebas.
      - `{{TRIO_STATUS}} --notify {{TRIO_DIR}} hecho cierre --pr <url> --head <sha> --merge-sha <merge_sha> --merge-danger "two-way / Low"`
-     - Commit + push del meta-repo {{PROYECTO_DIR}} y borrá el worktree: `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
+     - Publicá el handoff: `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` (solo `.trio/<clave>/`, PR a la default; no hagas commit+push directo a la default).
+     - Borrá el worktree: `git -C {{WT_RAIZ}} worktree remove <ruta>`; después borrá su rama local: `git -C {{WT_RAIZ}} branch -D issue/{{TICKET}}-<slug>`.
      - No cierres tu workspace: terminá en idle. El PM Orquestador lo cierra con `pj-trio close` tras verificar el merge en GitHub.
 
    - **Si NO califica para auto-merge** (Door: one-way, Blast Radius distinto de Low, fallo de CI, PR no mergeable, o la validación no pasó):
      - Etiquetá el PR: `gh pr edit <pr> -R {{PR_REPO}} --add-label ready-to-merge` (o `needs-info` si falta info o hubo bloqueo).
      - Actualizá: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto merge --pr <url> --head <sha> --merge-danger "<valor o motivo>"`.
      - Escribí {{TRIO_DIR}}/os.md explicando por qué no se auto-mergeó.
-     - Commit + push del meta-repo y dejá el workspace abierto para Roberto.
+     - Publicá el handoff: `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` y dejá el workspace abierto para Roberto.
 
 ## Fallos y límites
 - Nunca uses `push --force` ni `gh pr merge --admin`.
 - Nunca auto-mergees sin la validación liviana en verde ni con CI fallando.
 - No uses subagentes ni `/code-review` en ningún paso.
-- Ante un error no recuperable: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto <paso> --error "<motivo>"`, commiteá {{TRIO_DIR}} y parate.
+- Ante un error no recuperable: `{{TRIO_STATUS}} --notify {{TRIO_DIR}} needs-roberto <paso> --error "<motivo>"`, `pj-trio publish-handoff {{PROYECTO_DIR}} {{TICKET_KEY}}` y parate.
