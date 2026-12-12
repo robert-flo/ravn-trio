@@ -292,6 +292,8 @@ kickoff_content="(sin kickoff.md)"
 
 renderizar_resume_prompt() {
     cat <<EOF
+Carril: ${project_name} · ${trio_clave} — Prompt para ${target_role_upper}
+
 # Relevo de agente — ${project_name} (${trio_clave})
 
 - **Rol:** ${target_role_upper}
