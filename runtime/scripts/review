@@ -147,6 +147,8 @@ fi
 
 renderizar_review_prompt() {
   cat <<EOF
+Carril: ${pr_repo}#${pr_num} — Prompt para RV
+
 # Auditoría RV ad-hoc — ${pr_repo}#${pr_num}
 
 Sos RV de ${project_name}. Auditá el PR #${pr_num} de ${pr_repo} (puede estar abierto o ya mergeado; no es parte de un trío). No toques .trio/ ni el árbol del Home Repo ${project_dir}: esta revisión no deja archivos ahí.
